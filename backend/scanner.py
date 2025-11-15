@@ -676,7 +676,7 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
         print(f"[ERROR] Discord notification failed: {e}")
 
 class DeepWebScanner:
-    def __init__(self, ports=None, callback=None):
+    def __init__(self, ports=None, callback=None, test_credentials=False):
         self.results = []
         self.stats = {
             'total_scanned': 0,
@@ -688,6 +688,7 @@ class DeepWebScanner:
         }
         self.ports = ports or [80, 443, 3000, 3128, 5000, 8080, 8081, 8443, 4434]
         self.callback = callback
+        self.test_credentials = test_credentials
         self.running = False
         
     def check_port(self, ip: str, port: int) -> bool:
@@ -787,8 +788,8 @@ class DeepWebScanner:
                 for v in vulns:
                     print(f"       [{v['severity']}] {v['cve']}: {v['description']}")
 
-            # Test default credentials if login form is present
-            if has_login:
+            # Test default credentials if login form is present AND testing is enabled
+            if has_login and self.test_credentials:
                 print(f"[LOGIN] Testing default credentials on {url}...")
                 cred_result = test_default_credentials(url, soup)
                 if cred_result:
@@ -796,6 +797,8 @@ class DeepWebScanner:
                     print(f"[CREDS FOUND] {url} - {cred_result['username']}:{cred_result['password']} ({cred_result['credential_type']})")
                     if cred_result.get('redirect_location'):
                         print(f"              Redirects to: {cred_result['redirect_location']}")
+            elif has_login and not self.test_credentials:
+                print(f"[LOGIN] Login form found at {url} (credential testing disabled)")
             
             if is_dir_listing:
                 result['is_directory_listing'] = True

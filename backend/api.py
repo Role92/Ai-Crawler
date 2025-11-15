@@ -23,6 +23,7 @@ class ScanConfig(BaseModel):
     input_file: Optional[str] = None
     ports: List[int] = [80, 443, 8080, 8081, 3000, 3128, 5000, 8443, 4434]
     threads: int = 50
+    test_credentials: bool = False
 
 active_scanner = None
 active_connections: List[WebSocket] = []
@@ -61,13 +62,17 @@ def scanner_callback(data):
 @app.post("/api/scan/start")
 async def start_scan(config: ScanConfig):
     global active_scanner
-    
+
     if active_scanner and active_scanner.running:
         return {"error": "Scan already running"}
-    
-    active_scanner = DeepWebScanner(ports=config.ports, callback=scanner_callback)
+
+    active_scanner = DeepWebScanner(
+        ports=config.ports,
+        callback=scanner_callback,
+        test_credentials=config.test_credentials
+    )
     active_scanner.running = True
-    
+
     def run_scan():
         if config.input_file:
             active_scanner.scan_from_file(config.input_file, max_workers=config.threads)

@@ -31,7 +31,8 @@ const DeepWebScanner = () => {
     useFile: true,
     inputFile: '/app/input/ip_ranges.txt',
     ports: '80,443,8080,8081,3000,3128,5000,8443,4434',
-    threads: 50
+    threads: 50,
+    testCredentials: false
   });
   const [filterText, setFilterText] = useState('');
   const [selectedResult, setSelectedResult] = useState(null);
@@ -148,7 +149,8 @@ const DeepWebScanner = () => {
           ip_range: config.useFile ? null : config.ipRange,
           input_file: config.useFile ? config.inputFile : null,
           ports: config.ports.split(',').map(p => parseInt(p.trim())),
-          threads: config.threads
+          threads: config.threads,
+          test_credentials: config.testCredentials
         })
       });
       
@@ -388,6 +390,55 @@ const DeepWebScanner = () => {
                 disabled={scanning}
               />
             </div>
+          </div>
+
+          {/* Default Credentials Testing Checkbox */}
+          <div className="mt-4 p-4 bg-yellow-900/20 border border-yellow-600/50 rounded">
+            <label className="flex items-center cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.testCredentials}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    // Show confirmation dialog
+                    const confirmed = window.confirm(
+                      '⚠️ WARNING: DEFAULT CREDENTIAL TESTING\n\n' +
+                      'You are about to enable automatic testing of default credentials on discovered login forms.\n\n' +
+                      'This feature will:\n' +
+                      '• Test common username/password combinations (admin/admin, etc.)\n' +
+                      '• Attempt authentication on login pages\n' +
+                      '• May trigger security alerts or account lockouts\n' +
+                      '• Should ONLY be used on systems you own or have explicit permission to test\n\n' +
+                      'LEGAL NOTICE:\n' +
+                      'Unauthorized credential testing may be illegal in your jurisdiction.\n' +
+                      'Ensure you have written authorization before enabling this feature.\n\n' +
+                      'Do you confirm that you have authorization and want to enable credential testing?'
+                    );
+
+                    if (confirmed) {
+                      setConfig({...config, testCredentials: true});
+                    }
+                  } else {
+                    setConfig({...config, testCredentials: false});
+                  }
+                }}
+                className="w-5 h-5 text-yellow-500 bg-slate-900 border-yellow-600 rounded focus:ring-yellow-500 focus:ring-2"
+                disabled={scanning}
+              />
+              <span className="ml-3 flex items-center">
+                <KeyIcon />
+                <span className="ml-2 text-sm font-medium text-yellow-300">
+                  Test Default Credentials (Requires Authorization)
+                </span>
+              </span>
+            </label>
+            {config.testCredentials && (
+              <div className="mt-2 pl-8 text-xs text-yellow-200 bg-yellow-900/30 p-2 rounded">
+                <p className="font-semibold">⚠️ Credential Testing Enabled</p>
+                <p className="mt-1">Scanner will test 50+ common credentials on login forms.</p>
+                <p className="mt-1">Ensure you have explicit authorization to perform these tests.</p>
+              </div>
+            )}
           </div>
 
           <div className="flex gap-3 mt-6">
