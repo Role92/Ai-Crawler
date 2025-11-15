@@ -769,6 +769,15 @@ class DeepWebScanner:
             
             has_login = len(soup.find_all(attrs={'type': 'password'})) > 0
 
+            # Determine category based on findings
+            category = 'website'  # default category
+            if is_dir_listing:
+                category = 'directory_listing'
+            elif has_login:
+                category = 'login_page'
+            elif vulns:
+                category = 'vulnerable_service'
+
             result = {
                 'url': url,
                 'ip': ip,
@@ -780,7 +789,8 @@ class DeepWebScanner:
                 'timestamp': datetime.now().isoformat(),
                 'is_directory_listing': False,
                 'status_code': response.status_code,
-                'vulnerabilities': vulns
+                'vulnerabilities': vulns,
+                'category': category
             }
 
             if vulns:
@@ -803,21 +813,24 @@ class DeepWebScanner:
             if is_dir_listing:
                 result['is_directory_listing'] = True
                 print(f"[DIRECTORY] Found at {url}, crawling...")
-                
+
                 findings = crawler.crawl_directory(url)
-                
+
                 if findings:
                     result['findings'] = findings
                     result['findings_count'] = len(findings)
-                    
-                    print(f"[SCREENSHOT] Taking screenshot of {url}...")
-                    screenshot = take_screenshot(url)
-                    if screenshot:
-                        result['screenshot'] = screenshot
-                    
                     send_discord_notification(findings, url, vulns)
                     self.stats['interesting_findings'] += len(findings)
-                
+                else:
+                    result['findings'] = []
+                    result['findings_count'] = 0
+
+                # Always take screenshot for directory listings
+                print(f"[SCREENSHOT] Taking screenshot of {url}...")
+                screenshot = take_screenshot(url)
+                if screenshot:
+                    result['screenshot'] = screenshot
+
                 self.stats['directory_listings'] += 1
             
             has_vulns = len(vulns) > 0
