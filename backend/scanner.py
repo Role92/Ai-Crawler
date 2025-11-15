@@ -289,7 +289,7 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
         return None
 
 def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str, Any]]:
-    """Test default credentials on login forms with precise validation"""
+    """Test default credentials on login forms with STRICT validation to prevent false positives"""
     try:
         # Find login form
         forms = soup.find_all('form')
@@ -333,7 +333,7 @@ def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str
         session = requests.Session()
         session.headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
 
-        # Extended failure indicators for more precise detection
+        # STRICT failure indicators - if ANY of these appear, it's a failed login
         fail_indicators = [
             'login failed', 'login incorrect', 'authentication failed',
             'invalid username', 'invalid password', 'invalid credentials',
@@ -344,14 +344,15 @@ def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str
             'failed to authenticate', 'login error', 'auth failed',
             'could not log in', 'unable to login', 'login unsuccessful',
             'authentication unsuccessful', 'please try again',
-            'user not found', 'password is incorrect'
+            'user not found', 'password is incorrect', 'authentication required',
+            'forbidden', 'not authorized', 'denied'
         ]
 
-        # Success indicators (must be present for content-based success)
+        # STRICT success indicators - need multiple of these for confidence
         success_indicators = [
-            'dashboard', 'welcome back', 'logged in', 'logout',
+            'dashboard', 'welcome back', 'logged in successfully', 'logout',
             'sign out', 'my account', 'profile', 'settings',
-            'successfully logged', 'login successful'
+            'successfully logged', 'login successful', 'welcome,', 'hello,'
         ]
 
         # Test only the first 5 most common credentials to avoid lockouts
@@ -377,96 +378,103 @@ def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str
 
                 response_text_lower = response.text.lower()
 
-                # Check for explicit failure indicators first (highest priority)
+                # FIRST: Check for ANY failure indicators - if found, immediately skip
                 has_fail_indicator = any(indicator in response_text_lower for indicator in fail_indicators)
-
                 if has_fail_indicator:
-                    # Explicit failure detected, skip this credential
+                    print(f"      [DEBUG] Failed login detected in response for {cred['username']}:{cred['password']}")
                     time.sleep(0.5)
                     continue
 
-                # Method 1: HTTP redirect (most reliable)
+                # VALIDATION METHOD 1: HTTP Redirect (most common for successful logins)
                 if response.status_code in [301, 302, 303, 307, 308]:
                     redirect_location = response.headers.get('Location', '')
+                    if not redirect_location:
+                        continue
+
                     redirect_lower = redirect_location.lower()
 
-                    # Check if redirect is NOT back to login/error page
-                    bad_redirects = ['login', 'signin', 'sign-in', 'auth', 'error', 'fail', 'denied']
-                    is_bad_redirect = any(x in redirect_lower for x in bad_redirects)
+                    # STRICT: Reject if redirect goes back to login or error pages
+                    bad_redirects = ['login', 'signin', 'sign-in', 'sign_in', 'auth', 'error', 'fail', 'denied', 'forbidden']
+                    if any(x in redirect_lower for x in bad_redirects):
+                        print(f"      [DEBUG] Redirect to login/error page for {cred['username']}:{cred['password']}")
+                        continue
 
-                    # Also check if redirect is to a different path (not same page)
-                    is_different_page = redirect_location and redirect_location != target_url
+                    # Follow the redirect to validate
+                    try:
+                        follow_response = session.get(urljoin(url, redirect_location), timeout=10, verify=False)
+                        follow_soup = BeautifulSoup(follow_response.text, 'html.parser')
+                        follow_text_lower = follow_response.text.lower()
 
-                    if is_different_page and not is_bad_redirect:
-                        # Double-check: Follow redirect and verify no login form present
-                        try:
-                            follow_response = session.get(urljoin(url, redirect_location), timeout=10, verify=False)
-                            follow_soup = BeautifulSoup(follow_response.text, 'html.parser')
+                        # STRICT VALIDATION: All must pass
+                        # 1. No login form on redirected page
+                        has_login_form_after = bool(follow_soup.find_all('input', {'type': 'password'}))
+                        if has_login_form_after:
+                            print(f"      [DEBUG] Login form still present after redirect for {cred['username']}:{cred['password']}")
+                            continue
 
-                            # Check if there's still a login form (indicates failed login)
-                            has_login_form_after = bool(follow_soup.find_all('input', {'type': 'password'}))
+                        # 2. No failure indicators in redirected page
+                        has_fail_in_redirect = any(indicator in follow_text_lower for indicator in fail_indicators)
+                        if has_fail_in_redirect:
+                            print(f"      [DEBUG] Failure indicator found in redirect page for {cred['username']}:{cred['password']}")
+                            continue
 
-                            # Check for failure indicators in redirected page
-                            follow_text_lower = follow_response.text.lower()
-                            has_fail_in_redirect = any(indicator in follow_text_lower for indicator in fail_indicators)
+                        # 3. At least ONE success indicator must be present
+                        has_success_indicator = any(indicator in follow_text_lower for indicator in success_indicators)
+                        if not has_success_indicator:
+                            print(f"      [DEBUG] No success indicators found after redirect for {cred['username']}:{cred['password']}")
+                            continue
 
-                            if not has_login_form_after and not has_fail_in_redirect:
-                                return {
-                                    'credentials_found': True,
-                                    'username': cred['username'],
-                                    'password': cred['password'],
-                                    'credential_type': cred['description'],
-                                    'login_url': target_url,
-                                    'redirect_location': redirect_location
-                                }
-                        except:
-                            pass
+                        # ALL CHECKS PASSED - This is a valid credential
+                        print(f"      [DEBUG] All validation checks passed for {cred['username']}:{cred['password']}")
+                        return {
+                            'credentials_found': True,
+                            'username': cred['username'],
+                            'password': cred['password'],
+                            'credential_type': cred['description'],
+                            'login_url': target_url,
+                            'redirect_location': redirect_location
+                        }
+                    except Exception as e:
+                        print(f"      [DEBUG] Error following redirect: {e}")
+                        continue
 
-                # Method 2: HTTP 200 with success indicators and NO failure indicators
+                # VALIDATION METHOD 2: No redirect, but content changes (less common)
                 elif response.status_code == 200:
-                    # Check for success indicators
-                    has_success = any(indicator in response_text_lower for indicator in success_indicators)
-
-                    # Check if original login form is gone (strong indicator of success)
                     response_soup = BeautifulSoup(response.text, 'html.parser')
-                    has_login_form = bool(response_soup.find_all('input', {'type': 'password'}))
 
-                    # Content changed significantly from original page
-                    content_changed = len(response.text) != len(soup.prettify())
-
-                    # Success criteria:
-                    # 1. Has success indicators OR login form disappeared
-                    # 2. NO failure indicators
-                    # 3. Content changed from original
-                    if (has_success or not has_login_form) and content_changed:
-                        return {
-                            'credentials_found': True,
-                            'username': cred['username'],
-                            'password': cred['password'],
-                            'credential_type': cred['description'],
-                            'login_url': target_url,
-                            'redirect_location': None
-                        }
-
-                # Method 3: Other success status codes
-                elif response.status_code in [200, 201, 204]:
-                    # Some APIs return 200/201 on successful auth without redirect
+                    # STRICT: Must have success indicators
                     has_success = any(indicator in response_text_lower for indicator in success_indicators)
+                    if not has_success:
+                        continue
 
-                    if has_success:
-                        return {
-                            'credentials_found': True,
-                            'username': cred['username'],
-                            'password': cred['password'],
-                            'credential_type': cred['description'],
-                            'login_url': target_url,
-                            'redirect_location': None
-                        }
+                    # STRICT: Login form must disappear
+                    has_login_form = bool(response_soup.find_all('input', {'type': 'password'}))
+                    if has_login_form:
+                        print(f"      [DEBUG] Login form still present for {cred['username']}:{cred['password']}")
+                        continue
+
+                    # STRICT: Response must be substantially different from original
+                    similarity_ratio = len(set(response.text.split()) & set(soup.get_text().split())) / max(len(response.text.split()), 1)
+                    if similarity_ratio > 0.8:  # More than 80% similar = likely same page
+                        print(f"      [DEBUG] Response too similar to original page for {cred['username']}:{cred['password']}")
+                        continue
+
+                    # ALL CHECKS PASSED
+                    print(f"      [DEBUG] All validation checks passed (no redirect) for {cred['username']}:{cred['password']}")
+                    return {
+                        'credentials_found': True,
+                        'username': cred['username'],
+                        'password': cred['password'],
+                        'credential_type': cred['description'],
+                        'login_url': target_url,
+                        'redirect_location': None
+                    }
 
                 # Small delay to avoid triggering rate limits
                 time.sleep(0.5)
 
             except Exception as e:
+                print(f"      [DEBUG] Exception testing {cred['username']}:{cred['password']}: {e}")
                 continue
 
         return None
