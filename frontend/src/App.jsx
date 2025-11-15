@@ -22,7 +22,9 @@ const DeepWebScanner = () => {
     totalScanned: 0,
     webserversFound: 0,
     directoryListings: 0,
-    interestingFindings: 0
+    interestingFindings: 0,
+    currentIpRange: null,
+    currentIp: null
   });
   const [config, setConfig] = useState({
     ipRange: '',
@@ -38,11 +40,37 @@ const DeepWebScanner = () => {
     openDirectory: false,
     login: false,
     sensitiveFiles: false,
-    vulnerabilities: false
+    vulnerabilities: false,
+    defaultCreds: false
   });
   const ws = useRef(null);
 
   useEffect(() => {
+    // Fetch initial scan status
+    const fetchScanStatus = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/api/scan/status');
+        if (response.ok) {
+          const data = await response.json();
+          setScanning(data.running);
+          if (data.stats) {
+            setStats({
+              totalScanned: data.stats.total_scanned || 0,
+              webserversFound: data.stats.webservers_found || 0,
+              directoryListings: data.stats.directory_listings || 0,
+              interestingFindings: data.stats.interesting_findings || 0,
+              currentIpRange: data.stats.current_ip_range || null,
+              currentIp: data.stats.current_ip || null
+            });
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch scan status:', error);
+      }
+    };
+
+    fetchScanStatus();
+
     const connectWebSocket = () => {
       const wsUrl = `ws://${window.location.hostname}:8000/ws`;
       ws.current = new WebSocket(wsUrl);
@@ -59,7 +87,9 @@ const DeepWebScanner = () => {
             totalScanned: data.data.total_scanned,
             webserversFound: data.data.webservers_found,
             directoryListings: data.data.directory_listings,
-            interestingFindings: data.data.interesting_findings
+            interestingFindings: data.data.interesting_findings,
+            currentIpRange: data.data.current_ip_range,
+            currentIp: data.data.current_ip
           });
         } else if (data.type === 'result') {
           setResults(prev => [{
@@ -104,7 +134,14 @@ const DeepWebScanner = () => {
       if (response.ok) {
         setScanning(true);
         setResults([]);
-        setStats({ totalScanned: 0, webserversFound: 0, directoryListings: 0, interestingFindings: 0 });
+        setStats({
+          totalScanned: 0,
+          webserversFound: 0,
+          directoryListings: 0,
+          interestingFindings: 0,
+          currentIpRange: null,
+          currentIp: null
+        });
       }
     } catch (error) {
       console.error('Failed to start scan:', error);
@@ -159,16 +196,17 @@ const DeepWebScanner = () => {
   const filteredResults = results.filter(r => {
     const matchesText = r.url.toLowerCase().includes(filterText.toLowerCase()) ||
       r.title.toLowerCase().includes(filterText.toLowerCase());
-    
+
     if (!matchesText) return false;
-    
+
     if (activeFilters.all) return true;
-    
+
     if (activeFilters.openDirectory && r.is_directory_listing) return true;
     if (activeFilters.login && r.has_login) return true;
     if (activeFilters.sensitiveFiles && r.findings_count > 0) return true;
     if (activeFilters.vulnerabilities && r.vulnerabilities && r.vulnerabilities.length > 0) return true;
-    
+    if (activeFilters.defaultCreds && r.default_credentials) return true;
+
     return false;
   });
 
@@ -179,7 +217,8 @@ const DeepWebScanner = () => {
         openDirectory: false,
         login: false,
         sensitiveFiles: false,
-        vulnerabilities: false
+        vulnerabilities: false,
+        defaultCreds: false
       });
     } else {
       setActiveFilters({
@@ -195,7 +234,8 @@ const DeepWebScanner = () => {
     openDirectory: results.filter(r => r.is_directory_listing).length,
     login: results.filter(r => r.has_login).length,
     sensitiveFiles: results.filter(r => r.findings_count > 0).length,
-    vulnerabilities: results.filter(r => r.vulnerabilities && r.vulnerabilities.length > 0).length
+    vulnerabilities: results.filter(r => r.vulnerabilities && r.vulnerabilities.length > 0).length,
+    defaultCreds: results.filter(r => r.default_credentials).length
   };
 
   return (
@@ -207,6 +247,25 @@ const DeepWebScanner = () => {
           </h1>
           <p className="text-slate-400">Automated Directory Listing Discovery & Sensitive File Detection</p>
         </div>
+
+        {scanning && stats.currentIpRange && (
+          <div className="bg-gradient-to-r from-purple-500/20 to-pink-500/20 backdrop-blur-sm rounded-lg p-4 mb-6 border border-purple-500/50">
+            <div className="flex items-center gap-3">
+              <div className="animate-pulse">
+                <GlobeIcon />
+              </div>
+              <div className="flex-1">
+                <div className="text-sm text-slate-400 mb-1">Currently Scanning Range</div>
+                <div className="font-mono font-bold text-purple-300">{stats.currentIpRange}</div>
+                {stats.currentIp && (
+                  <div className="text-xs text-slate-400 mt-1">
+                    Current IP: <span className="text-purple-400 font-mono">{stats.currentIp}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
@@ -413,6 +472,17 @@ const DeepWebScanner = () => {
               <AlertIcon />
               Vulnerabilities ({categoryCounts.vulnerabilities})
             </button>
+            <button
+              onClick={() => toggleFilter('defaultCreds')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
+                activeFilters.defaultCreds
+                  ? 'bg-green-600 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              <KeyIcon />
+              Default Creds ({categoryCounts.defaultCreds})
+            </button>
           </div>
 
           <div className="space-y-3 max-h-[600px] overflow-y-auto">
@@ -445,10 +515,16 @@ const DeepWebScanner = () => {
                             Open Directory
                           </span>
                         )}
-                        {result.has_login && (
+                        {result.has_login && !result.default_credentials && (
                           <span className="bg-red-500/20 text-red-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-red-500/30">
                             <LockIcon />
                             Login
+                          </span>
+                        )}
+                        {result.default_credentials && (
+                          <span className="bg-green-500/20 text-green-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-green-500/30 font-bold animate-pulse">
+                            <KeyIcon />
+                            Default Creds Found!
                           </span>
                         )}
                         {result.findings_count > 0 && (
@@ -493,42 +569,91 @@ const DeepWebScanner = () => {
                     )}
                   </div>
 
-                  {selectedResult?.id === result.id && result.findings && (
-                    <div className="mt-4 pt-4 border-t border-slate-700">
-                      <h4 className="text-sm font-semibold mb-3 flex items-center gap-2">
-                        <AlertIcon />
-                        Sensitive Files Found ({result.findings.length})
-                      </h4>
-                      <div className="space-y-2">
-                        {result.findings.map((finding, idx) => (
-                          <div
-                            key={idx}
-                            className={`flex items-center justify-between p-3 rounded border ${getCategoryColor(finding.category)}`}
-                          >
-                            <div className="flex items-center gap-3 flex-1">
-                              {getCategoryIcon(finding.category)}
+                  {selectedResult?.id === result.id && (
+                    <>
+                      {result.default_credentials && (
+                        <div className="mt-4 pt-4 border-t border-slate-700">
+                          <h4 className="text-sm font-semibold mb-3 flex items-center gap-2 text-green-400">
+                            <KeyIcon />
+                            Default Credentials Found
+                          </h4>
+                          <div className="bg-green-500/10 border border-green-500/30 rounded p-4">
+                            <div className="grid grid-cols-2 gap-3 mb-3">
                               <div>
-                                <a
-                                  href={finding.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="font-mono text-sm hover:underline"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {finding.filename}
-                                </a>
-                                <div className="text-xs opacity-75 mt-1">
-                                  Category: {finding.category.toUpperCase()}
-                                </div>
+                                <div className="text-xs text-slate-400 mb-1">Username</div>
+                                <div className="font-mono text-green-300 font-bold">{result.default_credentials.username}</div>
+                              </div>
+                              <div>
+                                <div className="text-xs text-slate-400 mb-1">Password</div>
+                                <div className="font-mono text-green-300 font-bold">{result.default_credentials.password || '(empty)'}</div>
                               </div>
                             </div>
-                            <div className="text-xs opacity-75">
-                              {finding.size}
+                            <div className="mb-2">
+                              <div className="text-xs text-slate-400 mb-1">Credential Type</div>
+                              <div className="text-sm text-green-300">{result.default_credentials.credential_type}</div>
                             </div>
+                            <div className="mb-2">
+                              <div className="text-xs text-slate-400 mb-1">Login URL</div>
+                              <a
+                                href={result.default_credentials.login_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-sm text-blue-400 hover:text-blue-300 font-mono break-all"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                {result.default_credentials.login_url}
+                              </a>
+                            </div>
+                            {result.default_credentials.redirect_location && (
+                              <div>
+                                <div className="text-xs text-slate-400 mb-1">HTTP Redirect Location</div>
+                                <div className="text-sm text-yellow-300 font-mono break-all">
+                                  {result.default_credentials.redirect_location}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        ))}
-                      </div>
-                    </div>
+                        </div>
+                      )}
+
+                      {result.findings && (
+                        <div className="mt-4 pt-4 border-t border-slate-700">
+                          <h4 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <AlertIcon />
+                            Sensitive Files Found ({result.findings.length})
+                          </h4>
+                          <div className="space-y-2">
+                            {result.findings.map((finding, idx) => (
+                              <div
+                                key={idx}
+                                className={`flex items-center justify-between p-3 rounded border ${getCategoryColor(finding.category)}`}
+                              >
+                                <div className="flex items-center gap-3 flex-1">
+                                  {getCategoryIcon(finding.category)}
+                                  <div>
+                                    <a
+                                      href={finding.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-mono text-sm hover:underline"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {finding.filename}
+                                    </a>
+                                    <div className="text-xs opacity-75 mt-1">
+                                      Category: {finding.category.toUpperCase()}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="text-xs opacity-75">
+                                  {finding.size}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ))

@@ -25,6 +25,7 @@ class ScanConfig(BaseModel):
 
 active_scanner = None
 active_connections: List[WebSocket] = []
+last_stats_update = 0
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
@@ -44,6 +45,16 @@ async def send_update(message: dict):
             pass
 
 def scanner_callback(data):
+    global last_stats_update
+    import time
+
+    # Throttle stats updates to max once per second
+    if data['type'] == 'stats':
+        current_time = time.time()
+        if current_time - last_stats_update < 1.0:
+            return  # Skip this update
+        last_stats_update = current_time
+
     asyncio.run(send_update(data))
 
 @app.post("/api/scan/start")
