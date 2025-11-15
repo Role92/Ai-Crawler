@@ -23,6 +23,7 @@ RUN apt-get update && apt-get install -y \
     libcairo2 \
     libasound2 \
     fonts-liberation \
+    smbclient \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -56,7 +57,7 @@ RUN playwright install chromium --with-deps || \
     libatspi2.0-0 \
     && rm -rf /var/lib/apt/lists/*)
 
-COPY scanner.py api.py database.py telegram_manager.py ./
+COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py ./
 RUN mkdir -p results screenshots input data
 
 EXPOSE 8000

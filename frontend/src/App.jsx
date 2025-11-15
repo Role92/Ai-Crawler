@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import TelegramManager from './TelegramManager';
 import DatabaseQuery from './DatabaseQuery';
+import SMBScanner from './SMBScanner';
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -18,7 +19,7 @@ const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
 const DeepWebScanner = () => {
-  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', or 'database'
+  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', or 'smb'
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -276,6 +277,8 @@ const DeepWebScanner = () => {
         return <TelegramManager />;
       case 'database':
         return <DatabaseQuery />;
+      case 'smb':
+        return <SMBScanner />;
       default:
         return renderScannerView();
     }
@@ -792,6 +795,16 @@ const DeepWebScanner = () => {
             }`}
           >
             🌐 Scanner
+          </button>
+          <button
+            onClick={() => setCurrentView('smb')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'smb'
+                ? 'bg-purple-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            🗂️ SMB
           </button>
           <button
             onClick={() => setCurrentView('telegram')}

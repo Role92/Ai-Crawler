@@ -7,6 +7,7 @@ import json
 from scanner import DeepWebScanner
 from database import db
 from telegram_manager import telegram_manager
+from smb_scanner import SMBScanner
 import threading
 
 app = FastAPI()
@@ -27,6 +28,7 @@ class ScanConfig(BaseModel):
     test_credentials: bool = False
 
 active_scanner = None
+active_smb_scanner = None
 active_connections: List[WebSocket] = []
 last_stats_update = 0
 
@@ -225,6 +227,71 @@ async def get_telegram_messages(
     """Get stored Telegram messages"""
     messages = db.get_telegram_messages(token_id=token_id, limit=limit)
     return {"messages": messages, "count": len(messages)}
+
+# SMB Scanner Endpoints
+
+class SMBScanConfig(BaseModel):
+    input_file: Optional[str] = '/app/input/ip_ranges.txt'
+    scan_database: bool = False
+    threads: int = 20
+    username: str = 'peter'
+    password: str = 'Guest'
+
+def smb_callback(data):
+    """Callback for SMB scanner updates"""
+    asyncio.run(send_update(data))
+
+@app.post("/api/smb/scan/start")
+async def start_smb_scan(config: SMBScanConfig):
+    global active_smb_scanner
+
+    if active_smb_scanner and active_smb_scanner.running:
+        return {"error": "SMB scan already running"}
+
+    active_smb_scanner = SMBScanner(
+        username=config.username,
+        password=config.password,
+        callback=smb_callback
+    )
+
+    def run_scan():
+        if config.scan_database:
+            # Get IPs from database
+            findings = db.get_all_findings()
+            ips = list(set([f['ip'] for f in findings if f.get('ip')]))
+            print(f"[SMB] Scanning {len(ips)} IPs from database")
+            active_smb_scanner.scan_ip_list(ips, max_workers=config.threads)
+        else:
+            # Scan from file
+            active_smb_scanner.scan_from_file(config.input_file, max_workers=config.threads)
+
+    thread = threading.Thread(target=run_scan, daemon=True)
+    thread.start()
+
+    return {"status": "started"}
+
+@app.post("/api/smb/scan/stop")
+async def stop_smb_scan():
+    global active_smb_scanner
+    if active_smb_scanner:
+        active_smb_scanner.stop()
+    return {"status": "stopped"}
+
+@app.get("/api/smb/scan/status")
+async def get_smb_status():
+    if active_smb_scanner:
+        return {
+            "running": active_smb_scanner.running,
+            "stats": active_smb_scanner.stats,
+            "results_count": len(active_smb_scanner.results)
+        }
+    return {"running": False}
+
+@app.get("/api/smb/results")
+async def get_smb_results():
+    if active_smb_scanner:
+        return {"results": active_smb_scanner.results}
+    return {"results": []}
 
 if __name__ == "__main__":
     import uvicorn
