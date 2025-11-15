@@ -1,0 +1,543 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+const PlayIcon = () => <span>▶</span>;
+const StopIcon = () => <span>■</span>;
+const DownloadIcon = () => <span>⬇</span>;
+const SearchIcon = () => <span>🔍</span>;
+const CameraIcon = () => <span>📷</span>;
+const GlobeIcon = () => <span>🌐</span>;
+const LockIcon = () => <span>🔒</span>;
+const FolderIcon = () => <span>📁</span>;
+const AlertIcon = () => <span>⚠</span>;
+const DatabaseIcon = () => <span>💾</span>;
+const KeyIcon = () => <span>🔑</span>;
+const UploadIcon = () => <span>📤</span>;
+const ArchiveIcon = () => <span>📦</span>;
+const FileIcon = () => <span>📄</span>;
+
+const DeepWebScanner = () => {
+  const [scanning, setScanning] = useState(false);
+  const [results, setResults] = useState([]);
+  const [stats, setStats] = useState({
+    totalScanned: 0,
+    webserversFound: 0,
+    directoryListings: 0,
+    interestingFindings: 0
+  });
+  const [config, setConfig] = useState({
+    ipRange: '',
+    useFile: true,
+    inputFile: '/app/input/ip_ranges.txt',
+    ports: '80,443,8080,8081,3000,3128,5000,8443,4434',
+    threads: 50
+  });
+  const [filterText, setFilterText] = useState('');
+  const [selectedResult, setSelectedResult] = useState(null);
+  const [activeFilters, setActiveFilters] = useState({
+    all: true,
+    openDirectory: false,
+    login: false,
+    sensitiveFiles: false,
+    vulnerabilities: false
+  });
+  const ws = useRef(null);
+
+  useEffect(() => {
+    const connectWebSocket = () => {
+      const wsUrl = `ws://${window.location.hostname}:8000/ws`;
+      ws.current = new WebSocket(wsUrl);
+
+      ws.current.onopen = () => {
+        console.log('WebSocket connected');
+      };
+
+      ws.current.onmessage = (event) => {
+        const data = JSON.parse(event.data);
+        
+        if (data.type === 'stats') {
+          setStats({
+            totalScanned: data.data.total_scanned,
+            webserversFound: data.data.webservers_found,
+            directoryListings: data.data.directory_listings,
+            interestingFindings: data.data.interesting_findings
+          });
+        } else if (data.type === 'result') {
+          setResults(prev => [{
+            ...data.data,
+            id: Date.now() + Math.random()
+          }, ...prev]);
+        }
+      };
+
+      ws.current.onerror = (error) => {
+        console.error('WebSocket error:', error);
+      };
+
+      ws.current.onclose = () => {
+        console.log('WebSocket disconnected, reconnecting...');
+        setTimeout(connectWebSocket, 3000);
+      };
+    };
+
+    connectWebSocket();
+
+    return () => {
+      if (ws.current) {
+        ws.current.close();
+      }
+    };
+  }, []);
+
+  const startScan = async () => {
+    try {
+      const response = await fetch('http://localhost:8000/api/scan/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ip_range: config.useFile ? null : config.ipRange,
+          input_file: config.useFile ? config.inputFile : null,
+          ports: config.ports.split(',').map(p => parseInt(p.trim())),
+          threads: config.threads
+        })
+      });
+      
+      if (response.ok) {
+        setScanning(true);
+        setResults([]);
+        setStats({ totalScanned: 0, webserversFound: 0, directoryListings: 0, interestingFindings: 0 });
+      }
+    } catch (error) {
+      console.error('Failed to start scan:', error);
+      alert('Failed to start scan. Make sure backend is running on localhost:8000');
+    }
+  };
+
+  const stopScan = async () => {
+    try {
+      await fetch('http://localhost:8000/api/scan/stop', { method: 'POST' });
+      setScanning(false);
+    } catch (error) {
+      console.error('Failed to stop scan:', error);
+    }
+  };
+
+  const exportResults = (format) => {
+    const data = format === 'json' 
+      ? JSON.stringify(results, null, 2)
+      : results.map(r => `${r.url},${r.title},${r.server},${r.is_directory_listing},${r.findings_count || 0}`).join('\n');
+
+    const blob = new Blob([data], { type: 'text/plain' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `scan-results-${Date.now()}.${format}`;
+    a.click();
+  };
+
+  const getCategoryIcon = (category) => {
+    const icons = {
+      config: <DatabaseIcon />,
+      credentials: <KeyIcon />,
+      upload: <UploadIcon />,
+      backup: <ArchiveIcon />,
+      sensitive: <AlertIcon />
+    };
+    return icons[category] || <FileIcon />;
+  };
+
+  const getCategoryColor = (category) => {
+    const colors = {
+      config: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+      credentials: 'bg-red-500/20 text-red-400 border-red-500/30',
+      upload: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
+      backup: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+      sensitive: 'bg-purple-500/20 text-purple-400 border-purple-500/30'
+    };
+    return colors[category] || 'bg-gray-500/20 text-gray-400 border-gray-500/30';
+  };
+
+  const filteredResults = results.filter(r => {
+    const matchesText = r.url.toLowerCase().includes(filterText.toLowerCase()) ||
+      r.title.toLowerCase().includes(filterText.toLowerCase());
+    
+    if (!matchesText) return false;
+    
+    if (activeFilters.all) return true;
+    
+    if (activeFilters.openDirectory && r.is_directory_listing) return true;
+    if (activeFilters.login && r.has_login) return true;
+    if (activeFilters.sensitiveFiles && r.findings_count > 0) return true;
+    if (activeFilters.vulnerabilities && r.vulnerabilities && r.vulnerabilities.length > 0) return true;
+    
+    return false;
+  });
+
+  const toggleFilter = (filterName) => {
+    if (filterName === 'all') {
+      setActiveFilters({
+        all: true,
+        openDirectory: false,
+        login: false,
+        sensitiveFiles: false,
+        vulnerabilities: false
+      });
+    } else {
+      setActiveFilters({
+        ...activeFilters,
+        all: false,
+        [filterName]: !activeFilters[filterName]
+      });
+    }
+  };
+
+  const categoryCounts = {
+    all: results.length,
+    openDirectory: results.filter(r => r.is_directory_listing).length,
+    login: results.filter(r => r.has_login).length,
+    sensitiveFiles: results.filter(r => r.findings_count > 0).length,
+    vulnerabilities: results.filter(r => r.vulnerabilities && r.vulnerabilities.length > 0).length
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white p-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="mb-8">
+          <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
+            Deep Web Scanner Pro
+          </h1>
+          <p className="text-slate-400">Automated Directory Listing Discovery & Sensitive File Detection</p>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <GlobeIcon />
+              <span className="text-2xl font-bold">{stats.totalScanned}</span>
+            </div>
+            <div className="text-sm text-slate-400">IPs Scanned</div>
+          </div>
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <GlobeIcon />
+              <span className="text-2xl font-bold">{stats.webserversFound}</span>
+            </div>
+            <div className="text-sm text-slate-400">Sites Found</div>
+          </div>
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <FolderIcon />
+              <span className="text-2xl font-bold">{stats.directoryListings}</span>
+            </div>
+            <div className="text-sm text-slate-400">Open Directories</div>
+          </div>
+          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
+            <div className="flex items-center justify-between mb-2">
+              <AlertIcon />
+              <span className="text-2xl font-bold">{stats.interestingFindings}</span>
+            </div>
+            <div className="text-sm text-slate-400">Sensitive Files</div>
+          </div>
+        </div>
+
+        <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-6 mb-6 border border-slate-700">
+          <h2 className="text-xl font-semibold mb-4">Scan Configuration</h2>
+          
+          <div className="mb-4">
+            <label className="flex items-center gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={config.useFile}
+                onChange={(e) => setConfig({...config, useFile: e.target.checked})}
+                className="w-5 h-5"
+                disabled={scanning}
+              />
+              <span className="text-sm font-semibold">Scan from input file (ip_ranges.txt)</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {config.useFile ? (
+              <div className="md:col-span-2">
+                <label className="block text-sm text-slate-400 mb-2">Input File Path</label>
+                <input
+                  type="text"
+                  value={config.inputFile}
+                  onChange={(e) => setConfig({...config, inputFile: e.target.value})}
+                  className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  disabled={scanning}
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  File should contain one IP range per line (format: x.x.x.x-y.y.y.y or x.x.x.x/24)
+                </p>
+              </div>
+            ) : (
+              <div className="md:col-span-2">
+                <label className="block text-sm text-slate-400 mb-2">IP Range</label>
+                <input
+                  type="text"
+                  value={config.ipRange}
+                  onChange={(e) => setConfig({...config, ipRange: e.target.value})}
+                  className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  placeholder="192.168.1.0-192.168.1.255 or 10.0.0.0/24"
+                  disabled={scanning}
+                />
+              </div>
+            )}
+            
+            <div>
+              <label className="block text-sm text-slate-400 mb-2">Ports (comma-separated)</label>
+              <input
+                type="text"
+                value={config.ports}
+                onChange={(e) => setConfig({...config, ports: e.target.value})}
+                className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                disabled={scanning}
+              />
+            </div>
+            <div>
+              <label className="block text-sm text-slate-400 mb-2">Concurrent Threads</label>
+              <input
+                type="number"
+                value={config.threads}
+                onChange={(e) => setConfig({...config, threads: parseInt(e.target.value)})}
+                className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                disabled={scanning}
+              />
+            </div>
+          </div>
+
+          <div className="flex gap-3 mt-6">
+            {!scanning ? (
+              <button
+                onClick={startScan}
+                className="flex items-center gap-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 px-6 py-2 rounded-lg font-semibold transition-all"
+              >
+                <PlayIcon />
+                Start Scan
+              </button>
+            ) : (
+              <button
+                onClick={stopScan}
+                className="flex items-center gap-2 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 px-6 py-2 rounded-lg font-semibold transition-all"
+              >
+                <StopIcon />
+                Stop Scan
+              </button>
+            )}
+            <button
+              onClick={() => exportResults('json')}
+              className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-6 py-2 rounded-lg font-semibold transition-all ml-auto"
+              disabled={results.length === 0}
+            >
+              <DownloadIcon />
+              Export JSON
+            </button>
+            <button
+              onClick={() => exportResults('csv')}
+              className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-6 py-2 rounded-lg font-semibold transition-all"
+              disabled={results.length === 0}
+            >
+              <DownloadIcon />
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-6 border border-slate-700">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-xl font-semibold">Discovered Websites ({filteredResults.length})</h2>
+            <div className="flex items-center gap-2">
+              <SearchIcon />
+              <input
+                type="text"
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                placeholder="Filter results..."
+                className="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 mb-4">
+            <button
+              onClick={() => toggleFilter('all')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
+                activeFilters.all
+                  ? 'bg-purple-500 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              All ({categoryCounts.all})
+            </button>
+            <button
+              onClick={() => toggleFilter('openDirectory')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
+                activeFilters.openDirectory
+                  ? 'bg-yellow-500 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              <FolderIcon />
+              Open Directories ({categoryCounts.openDirectory})
+            </button>
+            <button
+              onClick={() => toggleFilter('login')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
+                activeFilters.login
+                  ? 'bg-red-500 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              <LockIcon />
+              Login Pages ({categoryCounts.login})
+            </button>
+            <button
+              onClick={() => toggleFilter('sensitiveFiles')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
+                activeFilters.sensitiveFiles
+                  ? 'bg-orange-500 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              <AlertIcon />
+              Sensitive Files ({categoryCounts.sensitiveFiles})
+            </button>
+            <button
+              onClick={() => toggleFilter('vulnerabilities')}
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
+                activeFilters.vulnerabilities
+                  ? 'bg-purple-600 text-white'
+                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+              }`}
+            >
+              <AlertIcon />
+              Vulnerabilities ({categoryCounts.vulnerabilities})
+            </button>
+          </div>
+
+          <div className="space-y-3 max-h-[600px] overflow-y-auto">
+            {filteredResults.length === 0 ? (
+              <div className="text-center py-12 text-slate-400">
+                {scanning ? 'Scanning for open directories...' : 'No results yet. Configure and start a scan.'}
+              </div>
+            ) : (
+              filteredResults.map((result) => (
+                <div
+                  key={result.id}
+                  className="bg-slate-900/50 rounded-lg p-4 border border-slate-700 hover:border-purple-500 transition-all cursor-pointer"
+                  onClick={() => setSelectedResult(selectedResult?.id === result.id ? null : result)}
+                >
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2 mb-2 flex-wrap">
+                        <a
+                          href={result.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-blue-400 hover:text-blue-300 font-mono text-sm"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {result.url}
+                        </a>
+                        {result.is_directory_listing && (
+                          <span className="bg-yellow-500/20 text-yellow-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-yellow-500/30">
+                            <FolderIcon />
+                            Open Directory
+                          </span>
+                        )}
+                        {result.has_login && (
+                          <span className="bg-red-500/20 text-red-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-red-500/30">
+                            <LockIcon />
+                            Login
+                          </span>
+                        )}
+                        {result.findings_count > 0 && (
+                          <span className="bg-red-500/20 text-red-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-red-500/30 font-bold">
+                            <AlertIcon />
+                            {result.findings_count} Sensitive Files
+                          </span>
+                        )}
+                        {result.vulnerabilities && result.vulnerabilities.length > 0 && (
+                          <span className="bg-purple-500/20 text-purple-400 px-2 py-1 rounded text-xs flex items-center gap-1 border border-purple-500/30 font-bold">
+                            <AlertIcon />
+                            {result.vulnerabilities.length} CVE
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-white font-semibold mb-1">{result.title}</div>
+                      <div className="text-slate-400 text-sm">
+                        Server: {result.server} | IP: {result.ip}:{result.port}
+                      </div>
+                      
+                      {result.vulnerabilities && result.vulnerabilities.length > 0 && (
+                        <div className="mt-2 space-y-1">
+                          {result.vulnerabilities.map((vuln, idx) => (
+                            <div key={idx} className="bg-purple-500/10 border border-purple-500/30 rounded px-2 py-1 text-xs">
+                              <span className={`font-bold ${vuln.severity === 'CRITICAL' ? 'text-red-400' : 'text-orange-400'}`}>
+                                [{vuln.severity}]
+                              </span>
+                              <span className="text-purple-300 ml-2">{vuln.cve}</span>
+                              <span className="text-slate-400 ml-2">- {vuln.description}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    {result.screenshot && (
+                      <div className="ml-4">
+                        <div className="w-32 h-20 bg-slate-800 rounded border border-slate-700 flex items-center justify-center">
+                          <CameraIcon />
+                        </div>
+                        <div className="text-xs text-slate-500 text-center mt-1">Screenshot</div>
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedResult?.id === result.id && result.findings && (
+                    <div className="mt-4 pt-4 border-t border-slate-700">
+                      <h4 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                        <AlertIcon />
+                        Sensitive Files Found ({result.findings.length})
+                      </h4>
+                      <div className="space-y-2">
+                        {result.findings.map((finding, idx) => (
+                          <div
+                            key={idx}
+                            className={`flex items-center justify-between p-3 rounded border ${getCategoryColor(finding.category)}`}
+                          >
+                            <div className="flex items-center gap-3 flex-1">
+                              {getCategoryIcon(finding.category)}
+                              <div>
+                                <a
+                                  href={finding.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-mono text-sm hover:underline"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {finding.filename}
+                                </a>
+                                <div className="text-xs opacity-75 mt-1">
+                                  Category: {finding.category.toUpperCase()}
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-xs opacity-75">
+                              {finding.size}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default DeepWebScanner;

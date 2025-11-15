@@ -1,0 +1,95 @@
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Optional
+import asyncio
+import json
+from scanner import DeepWebScanner
+import threading
+
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+class ScanConfig(BaseModel):
+    ip_range: Optional[str] = None
+    input_file: Optional[str] = None
+    ports: List[int] = [80, 443, 8080, 8081, 3000, 3128, 5000, 8443, 4434]
+    threads: int = 50
+
+active_scanner = None
+active_connections: List[WebSocket] = []
+
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await websocket.accept()
+    active_connections.append(websocket)
+    try:
+        while True:
+            data = await websocket.receive_text()
+    except WebSocketDisconnect:
+        active_connections.remove(websocket)
+
+async def send_update(message: dict):
+    for connection in active_connections:
+        try:
+            await connection.send_json(message)
+        except:
+            pass
+
+def scanner_callback(data):
+    asyncio.run(send_update(data))
+
+@app.post("/api/scan/start")
+async def start_scan(config: ScanConfig):
+    global active_scanner
+    
+    if active_scanner and active_scanner.running:
+        return {"error": "Scan already running"}
+    
+    active_scanner = DeepWebScanner(ports=config.ports, callback=scanner_callback)
+    active_scanner.running = True
+    
+    def run_scan():
+        if config.input_file:
+            active_scanner.scan_from_file(config.input_file, max_workers=config.threads)
+        elif config.ip_range:
+            active_scanner.scan_ip_range(config.ip_range, max_workers=config.threads)
+    
+    thread = threading.Thread(target=run_scan, daemon=True)
+    thread.start()
+    
+    return {"status": "started"}
+
+@app.post("/api/scan/stop")
+async def stop_scan():
+    global active_scanner
+    if active_scanner:
+        active_scanner.stop()
+    return {"status": "stopped"}
+
+@app.get("/api/scan/status")
+async def get_status():
+    if active_scanner:
+        return {
+            "running": active_scanner.running,
+            "stats": active_scanner.stats,
+            "results_count": len(active_scanner.results)
+        }
+    return {"running": False}
+
+@app.get("/api/results")
+async def get_results():
+    if active_scanner:
+        return {"results": active_scanner.results}
+    return {"results": []}
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
