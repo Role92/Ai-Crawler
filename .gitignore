@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 results/
 screenshots/
+data/
 .env
 .DS_Store
 node_modules/

@@ -1,10 +1,11 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Optional
 import asyncio
 import json
 from scanner import DeepWebScanner
+from database import db
 import threading
 
 app = FastAPI()
@@ -96,10 +97,27 @@ async def get_status():
     return {"running": False}
 
 @app.get("/api/results")
-async def get_results():
-    if active_scanner:
-        return {"results": active_scanner.results}
-    return {"results": []}
+async def get_results(
+    limit: Optional[int] = Query(None, description="Limit number of results"),
+    offset: int = Query(0, description="Offset for pagination"),
+    category: Optional[str] = Query(None, description="Filter by category")
+):
+    # Get findings from database
+    findings = db.get_all_findings(limit=limit, offset=offset, category=category)
+    total_count = db.get_findings_count(category=category)
+    categories_summary = db.get_categories_summary()
+
+    return {
+        "results": findings,
+        "total": total_count,
+        "categories": categories_summary
+    }
+
+@app.delete("/api/results")
+async def clear_results():
+    """Clear all findings from database"""
+    db.clear_findings()
+    return {"status": "cleared"}
 
 if __name__ == "__main__":
     import uvicorn

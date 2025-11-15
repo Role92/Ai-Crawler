@@ -46,7 +46,7 @@ const DeepWebScanner = () => {
   const ws = useRef(null);
 
   useEffect(() => {
-    // Fetch initial scan status
+    // Fetch initial scan status and findings from database
     const fetchScanStatus = async () => {
       try {
         const response = await fetch('http://localhost:8000/api/scan/status');
@@ -69,7 +69,28 @@ const DeepWebScanner = () => {
       }
     };
 
+    const fetchResults = async () => {
+      try {
+        const response = await fetch('http://localhost:8000/api/results');
+        if (response.ok) {
+          const data = await response.json();
+          if (data.results && data.results.length > 0) {
+            // Add unique IDs to results for React keys
+            const resultsWithIds = data.results.map(result => ({
+              ...result,
+              id: result.id || Date.now() + Math.random()
+            }));
+            setResults(resultsWithIds);
+            console.log(`Loaded ${data.results.length} findings from database`);
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch results:', error);
+      }
+    };
+
     fetchScanStatus();
+    fetchResults();
 
     const connectWebSocket = () => {
       const wsUrl = `ws://${window.location.hostname}:8000/ws`;

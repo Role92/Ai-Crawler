@@ -14,6 +14,7 @@ from pathlib import Path
 import base64
 import os
 import random
+from database import db
 
 requests.packages.urllib3.disable_warnings()
 
@@ -874,13 +875,16 @@ class DeepWebScanner:
                 if result:
                     self.results.append(result)
                     print(f"[FOUND] {result['url']} - {result['title']}")
-                    
+
                     if result.get('is_directory_listing'):
                         print(f"        Directory listing with {result.get('findings_count', 0)} interesting files")
-                    
+
+                    # Save finding to database
+                    db.save_finding(result)
+
                     if self.callback:
                         self.callback({'type': 'result', 'data': result})
-                    
+
                     return result
             return None
         
