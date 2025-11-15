@@ -8,7 +8,7 @@ import threading
 class DatabaseManager:
     def __init__(self, db_path: str = "data/scanner.db"):
         self.db_path = db_path
-        self.local = threading.local()
+        self.lock = threading.Lock()
 
         # Ensure data directory exists
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -17,69 +17,74 @@ class DatabaseManager:
         self._init_db()
 
     def _get_connection(self):
-        """Get thread-local database connection"""
-        if not hasattr(self.local, 'connection'):
-            self.local.connection = sqlite3.connect(self.db_path, check_same_thread=False)
-            self.local.connection.row_factory = sqlite3.Row
-        return self.local.connection
+        """Get a new database connection for each operation"""
+        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        # Enable WAL mode for better concurrency
+        conn.execute('PRAGMA journal_mode=WAL')
+        return conn
 
     def _init_db(self):
         """Initialize database tables"""
         conn = self._get_connection()
-        cursor = conn.cursor()
+        try:
+            cursor = conn.cursor()
 
-        # Findings table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS findings (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                url TEXT NOT NULL,
-                ip TEXT NOT NULL,
-                category TEXT NOT NULL,
-                server_info TEXT,
-                title TEXT,
-                has_vulnerability BOOLEAN DEFAULT 0,
-                has_login_form BOOLEAN DEFAULT 0,
-                has_default_creds BOOLEAN DEFAULT 0,
-                has_secrets BOOLEAN DEFAULT 0,
-                vulnerabilities TEXT,
-                login_forms TEXT,
-                default_credentials TEXT,
-                secrets TEXT,
-                directory_listing TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(url)
-            )
-        ''')
+            # Findings table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS findings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT NOT NULL,
+                    ip TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    server_info TEXT,
+                    title TEXT,
+                    has_vulnerability BOOLEAN DEFAULT 0,
+                    has_login_form BOOLEAN DEFAULT 0,
+                    has_default_creds BOOLEAN DEFAULT 0,
+                    has_secrets BOOLEAN DEFAULT 0,
+                    vulnerabilities TEXT,
+                    login_forms TEXT,
+                    default_credentials TEXT,
+                    secrets TEXT,
+                    directory_listing TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(url)
+                )
+            ''')
 
-        # Scan statistics table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS scan_stats (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                total_checked INTEGER DEFAULT 0,
-                open_ports INTEGER DEFAULT 0,
-                findings_count INTEGER DEFAULT 0,
-                current_ip_range TEXT,
-                current_ip TEXT,
-                started_at TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
+            # Scan statistics table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS scan_stats (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    total_checked INTEGER DEFAULT 0,
+                    open_ports INTEGER DEFAULT 0,
+                    findings_count INTEGER DEFAULT 0,
+                    current_ip_range TEXT,
+                    current_ip TEXT,
+                    started_at TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
 
-        # Scan sessions table
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS scan_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                ended_at TIMESTAMP,
-                status TEXT DEFAULT 'running',
-                total_findings INTEGER DEFAULT 0
-            )
-        ''')
+            # Scan sessions table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS scan_sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    ended_at TIMESTAMP,
+                    status TEXT DEFAULT 'running',
+                    total_findings INTEGER DEFAULT 0
+                )
+            ''')
 
-        conn.commit()
+            conn.commit()
+        finally:
+            conn.close()
 
     def save_finding(self, finding: Dict[str, Any]) -> bool:
         """Save a finding to the database"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -113,10 +118,14 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to save finding: {e}")
             return False
+        finally:
+            if conn:
+                conn.close()
 
     def get_all_findings(self, limit: Optional[int] = None, offset: int = 0,
                         category: Optional[str] = None) -> List[Dict[str, Any]]:
         """Retrieve all findings from database"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -159,9 +168,13 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to retrieve findings: {e}")
             return []
+        finally:
+            if conn:
+                conn.close()
 
     def get_findings_count(self, category: Optional[str] = None) -> int:
         """Get total count of findings"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -175,9 +188,13 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to get findings count: {e}")
             return 0
+        finally:
+            if conn:
+                conn.close()
 
     def update_scan_stats(self, stats: Dict[str, Any]) -> bool:
         """Update scan statistics"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -225,9 +242,13 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to update scan stats: {e}")
             return False
+        finally:
+            if conn:
+                conn.close()
 
     def get_scan_stats(self) -> Dict[str, Any]:
         """Get current scan statistics"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -241,9 +262,13 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to get scan stats: {e}")
             return {}
+        finally:
+            if conn:
+                conn.close()
 
     def clear_findings(self) -> bool:
         """Clear all findings (useful for testing)"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -253,9 +278,13 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to clear findings: {e}")
             return False
+        finally:
+            if conn:
+                conn.close()
 
     def get_categories_summary(self) -> Dict[str, int]:
         """Get count of findings per category"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -271,6 +300,9 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to get categories summary: {e}")
             return {}
+        finally:
+            if conn:
+                conn.close()
 
 # Global database instance
 db = DatabaseManager()
