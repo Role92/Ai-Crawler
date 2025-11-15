@@ -745,7 +745,7 @@ class DeepWebScanner:
             if not any(ct in content_type for ct in allowed_types):
                 return None
             
-            response = session.get(url, timeout=15, verify=False)
+            response = session.get(url, timeout=15, verify=False, allow_redirects=True)
             
             if response.status_code in [400, 401, 403, 404, 500, 502, 503, 504]:
                 return None
@@ -842,8 +842,25 @@ class DeepWebScanner:
             
             if is_dir_listing:
                 result['is_directory_listing'] = True
-                print(f"[DIRECTORY] Found at {url}, crawling...")
+                print(f"[DIRECTORY] Found at {url}, checking if empty...")
 
+                # Check if directory has any files
+                try:
+                    response_check = session.get(url, timeout=10, verify=False, allow_redirects=True)
+                    soup_check = BeautifulSoup(response_check.text, 'html.parser')
+                    files = crawler.extract_files_from_listing(soup_check, url)
+
+                    # Filter out parent directory links
+                    actual_files = [f for f in files if not f['name'].startswith('..') and f['name'] not in ['Parent Directory', 'Up']]
+
+                    # Ignore completely empty directory listings
+                    if len(actual_files) == 0:
+                        print(f"[DIRECTORY] Empty directory listing at {url}, ignoring...")
+                        return None
+                except:
+                    pass  # Continue if we can't check
+
+                print(f"[DIRECTORY] Crawling {url}...")
                 findings = crawler.crawl_directory(url)
 
                 if findings:
@@ -869,11 +886,14 @@ class DeepWebScanner:
                     result['findings'] = []
                     result['findings_count'] = 0
 
-                # Always take screenshot for directory listings
+                # Always take screenshot for directory listings with files
                 print(f"[SCREENSHOT] Taking screenshot of {url}...")
                 screenshot = take_screenshot(url)
                 if screenshot:
                     result['screenshot'] = screenshot
+                    print(f"[SCREENSHOT] Successfully captured and encoded screenshot")
+                else:
+                    print(f"[SCREENSHOT] Failed to capture screenshot")
 
                 self.stats['directory_listings'] += 1
             

@@ -34,8 +34,8 @@ const DeepWebScanner = () => {
     ipRange: '',
     useFile: true,
     inputFile: '/app/input/ip_ranges.txt',
-    ports: '80,443,8080,8081,3000,3128,5000,8443,4434',
-    threads: 50,
+    ports: '80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070, 8081, 81, 8181, 5001, 8880, 9080, 9090, 4433',
+    threads: 1200,
     testCredentials: false
   });
   const [filterText, setFilterText] = useState('');
@@ -317,7 +317,7 @@ const DeepWebScanner = () => {
           <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
             <div className="flex items-center justify-between mb-2">
               <GlobeIcon />
-              <span className="text-2xl font-bold">{stats.totalScanned}</span>
+              <span className="text-2xl font-bold">{stats.totalScanned.toLocaleString()}</span>
             </div>
             <div className="text-sm text-slate-400">IPs Scanned</div>
           </div>

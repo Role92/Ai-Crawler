@@ -18,8 +18,6 @@ const SMBScanner = () => {
     current_ip: null
   });
   const [config, setConfig] = useState({
-    inputFile: '/app/input/ip_ranges.txt',
-    scanDatabase: false,
     threads: 20,
     username: 'peter',
     password: 'Guest'
@@ -90,8 +88,7 @@ const SMBScanner = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          input_file: config.inputFile,
-          scan_database: config.scanDatabase,
+          scan_database: true,  // Always scan database IPs
           threads: config.threads,
           username: config.username,
           password: config.password
@@ -184,7 +181,19 @@ const SMBScanner = () => {
         <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-6 mb-6 border border-slate-700">
           <h2 className="text-xl font-semibold mb-4">SMB Scan Configuration</h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div className="mb-4 p-4 bg-indigo-900/20 border border-indigo-600/50 rounded">
+            <div className="flex items-center gap-2 mb-3">
+              <DatabaseIcon />
+              <span className="text-sm font-medium text-indigo-300">
+                Scanning IPs from Database
+              </span>
+            </div>
+            <p className="text-xs text-indigo-200">
+              This scanner will check all unique IPs found in the web scanner database for SMB shares on port 445.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
             <div>
               <label className="block text-sm text-slate-400 mb-2">SMB Username</label>
               <input
@@ -206,16 +215,6 @@ const SMBScanner = () => {
               />
             </div>
             <div>
-              <label className="block text-sm text-slate-400 mb-2">Input File Path</label>
-              <input
-                type="text"
-                value={config.inputFile}
-                onChange={(e) => setConfig({...config, inputFile: e.target.value})}
-                className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-indigo-500"
-                disabled={scanning || config.scanDatabase}
-              />
-            </div>
-            <div>
               <label className="block text-sm text-slate-400 mb-2">Concurrent Threads</label>
               <input
                 type="number"
@@ -225,29 +224,6 @@ const SMBScanner = () => {
                 disabled={scanning}
               />
             </div>
-          </div>
-
-          <div className="mb-4 p-4 bg-indigo-900/20 border border-indigo-600/50 rounded">
-            <label className="flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.scanDatabase}
-                onChange={(e) => setConfig({...config, scanDatabase: e.target.checked})}
-                className="w-5 h-5 text-indigo-500 bg-slate-900 border-indigo-600 rounded focus:ring-indigo-500 focus:ring-2"
-                disabled={scanning}
-              />
-              <span className="ml-3 flex items-center">
-                <DatabaseIcon />
-                <span className="ml-2 text-sm font-medium text-indigo-300">
-                  Scan Existing IPs from Database
-                </span>
-              </span>
-            </label>
-            {config.scanDatabase && (
-              <div className="mt-2 pl-8 text-xs text-indigo-200">
-                <p>Will scan all unique IPs found in the web scanner database for SMB shares.</p>
-              </div>
-            )}
           </div>
 
           <div className="flex gap-3">
