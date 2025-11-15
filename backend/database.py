@@ -78,6 +78,43 @@ class DatabaseManager:
                 )
             ''')
 
+            # Telegram tokens table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS telegram_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token TEXT NOT NULL UNIQUE,
+                    bot_username TEXT,
+                    bot_id INTEGER,
+                    bot_name TEXT,
+                    capabilities TEXT,
+                    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_checked TIMESTAMP,
+                    is_valid BOOLEAN DEFAULT 1,
+                    notes TEXT
+                )
+            ''')
+
+            # Telegram messages table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS telegram_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_id INTEGER,
+                    update_id INTEGER UNIQUE,
+                    message_id INTEGER,
+                    from_user_id INTEGER,
+                    from_username TEXT,
+                    from_first_name TEXT,
+                    chat_id INTEGER,
+                    chat_type TEXT,
+                    chat_title TEXT,
+                    message_text TEXT,
+                    message_date INTEGER,
+                    has_media BOOLEAN DEFAULT 0,
+                    fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (token_id) REFERENCES telegram_tokens(id)
+                )
+            ''')
+
             conn.commit()
         finally:
             conn.close()
@@ -300,6 +337,156 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to get categories summary: {e}")
             return {}
+        finally:
+            if conn:
+                conn.close()
+
+    # Telegram Token Management Methods
+
+    def save_telegram_token(self, token: str, bot_info: Dict[str, Any], capabilities: Dict[str, Any]) -> bool:
+        """Save a Telegram bot token"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute('''
+                INSERT OR REPLACE INTO telegram_tokens
+                (token, bot_username, bot_id, bot_name, capabilities, last_checked, is_valid)
+                VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, 1)
+            ''', (
+                token,
+                bot_info.get('username'),
+                bot_info.get('id'),
+                bot_info.get('first_name'),
+                json.dumps(capabilities)
+            ))
+
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to save telegram token: {e}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_telegram_tokens(self) -> List[Dict[str, Any]]:
+        """Get all stored Telegram tokens"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute("SELECT * FROM telegram_tokens ORDER BY added_at DESC")
+            rows = cursor.fetchall()
+
+            tokens = []
+            for row in rows:
+                token_data = dict(row)
+                if token_data['capabilities']:
+                    token_data['capabilities'] = json.loads(token_data['capabilities'])
+                tokens.append(token_data)
+
+            return tokens
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get telegram tokens: {e}")
+            return []
+        finally:
+            if conn:
+                conn.close()
+
+    def delete_telegram_token(self, token_id: int) -> bool:
+        """Delete a Telegram token and its messages"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            # Delete associated messages first
+            cursor.execute("DELETE FROM telegram_messages WHERE token_id = ?", (token_id,))
+
+            # Delete token
+            cursor.execute("DELETE FROM telegram_tokens WHERE id = ?", (token_id,))
+
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to delete telegram token: {e}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def save_telegram_messages(self, token_id: int, messages: List[Dict[str, Any]]) -> int:
+        """Save Telegram messages to database"""
+        conn = None
+        saved_count = 0
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            for msg in messages:
+                try:
+                    cursor.execute('''
+                        INSERT OR IGNORE INTO telegram_messages
+                        (token_id, update_id, message_id, from_user_id, from_username,
+                         from_first_name, chat_id, chat_type, chat_title, message_text,
+                         message_date, has_media)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ''', (
+                        token_id,
+                        msg.get('update_id'),
+                        msg.get('message_id'),
+                        msg.get('from', {}).get('id'),
+                        msg.get('from', {}).get('username'),
+                        msg.get('from', {}).get('first_name'),
+                        msg.get('chat', {}).get('id'),
+                        msg.get('chat', {}).get('type'),
+                        msg.get('chat', {}).get('title'),
+                        msg.get('text'),
+                        msg.get('date'),
+                        msg.get('has_photo') or msg.get('has_document') or msg.get('has_video')
+                    ))
+                    saved_count += 1
+                except:
+                    continue
+
+            conn.commit()
+            return saved_count
+        except Exception as e:
+            print(f"[DB ERROR] Failed to save telegram messages: {e}")
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def get_telegram_messages(self, token_id: Optional[int] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        """Get Telegram messages from database"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            if token_id:
+                cursor.execute('''
+                    SELECT * FROM telegram_messages
+                    WHERE token_id = ?
+                    ORDER BY message_date DESC
+                    LIMIT ?
+                ''', (token_id, limit))
+            else:
+                cursor.execute('''
+                    SELECT * FROM telegram_messages
+                    ORDER BY message_date DESC
+                    LIMIT ?
+                ''', (limit,))
+
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get telegram messages: {e}")
+            return []
         finally:
             if conn:
                 conn.close()

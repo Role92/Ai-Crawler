@@ -56,7 +56,7 @@ RUN playwright install chromium --with-deps || \
     libatspi2.0-0 \
     && rm -rf /var/lib/apt/lists/*)
 
-COPY scanner.py api.py database.py ./
+COPY scanner.py api.py database.py telegram_manager.py ./
 RUN mkdir -p results screenshots input data
 
 EXPOSE 8000

@@ -6,6 +6,7 @@ import asyncio
 import json
 from scanner import DeepWebScanner
 from database import db
+from telegram_manager import telegram_manager
 import threading
 
 app = FastAPI()
@@ -123,6 +124,107 @@ async def clear_results():
     """Clear all findings from database"""
     db.clear_findings()
     return {"status": "cleared"}
+
+# Telegram Token Management Endpoints
+
+class TelegramTokenInput(BaseModel):
+    token: str
+
+@app.post("/api/telegram/validate")
+async def validate_telegram_token(input: TelegramTokenInput):
+    """Validate and add a Telegram bot token"""
+    token = input.token.strip()
+
+    # Validate format
+    if not telegram_manager.validate_token_format(token):
+        return {"success": False, "error": "Invalid token format. Expected: 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ"}
+
+    # Test token validity
+    test_result = telegram_manager.test_token(token)
+    if not test_result.get('valid'):
+        return {"success": False, "error": test_result.get('error', 'Invalid token')}
+
+    # Check capabilities
+    capabilities = telegram_manager.check_capabilities(token)
+    if 'error' in capabilities:
+        return {"success": False, "error": capabilities['error']}
+
+    # Save to database
+    bot_info = test_result.get('bot_info', {})
+    db.save_telegram_token(token, bot_info, capabilities)
+
+    return {
+        "success": True,
+        "bot_info": bot_info,
+        "capabilities": capabilities
+    }
+
+@app.get("/api/telegram/tokens")
+async def get_telegram_tokens():
+    """Get all stored Telegram tokens"""
+    tokens = db.get_telegram_tokens()
+    # Mask tokens for security
+    for token in tokens:
+        if token.get('token'):
+            token['token_masked'] = token['token'][:10] + '...' + token['token'][-10:]
+            # Don't send full token to frontend
+            del token['token']
+    return {"tokens": tokens}
+
+@app.delete("/api/telegram/tokens/{token_id}")
+async def delete_telegram_token(token_id: int):
+    """Delete a Telegram token"""
+    success = db.delete_telegram_token(token_id)
+    return {"success": success}
+
+@app.post("/api/telegram/tokens/{token_id}/fetch-messages")
+async def fetch_telegram_messages(token_id: int):
+    """Fetch new messages for a token"""
+    # Get token from database
+    tokens = db.get_telegram_tokens()
+    token_data = next((t for t in tokens if t['id'] == token_id), None)
+
+    if not token_data:
+        return {"success": False, "error": "Token not found"}
+
+    # Get the actual token (need to query again without masking)
+    import sqlite3
+    conn = sqlite3.connect("data/scanner.db")
+    cursor = conn.cursor()
+    cursor.execute("SELECT token FROM telegram_tokens WHERE id = ?", (token_id,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if not row:
+        return {"success": False, "error": "Token not found"}
+
+    token = row[0]
+
+    # Fetch messages
+    result = telegram_manager.get_messages(token, limit=100)
+
+    if not result.get('success'):
+        return {"success": False, "error": result.get('error', 'Failed to fetch messages')}
+
+    # Save messages to database
+    messages = result.get('messages', [])
+    saved_count = db.save_telegram_messages(token_id, messages)
+
+    return {
+        "success": True,
+        "fetched": len(messages),
+        "saved": saved_count,
+        "messages": messages
+    }
+
+@app.get("/api/telegram/messages")
+async def get_telegram_messages(
+    token_id: Optional[int] = Query(None),
+    limit: int = Query(100)
+):
+    """Get stored Telegram messages"""
+    messages = db.get_telegram_messages(token_id=token_id, limit=limit)
+    return {"messages": messages, "count": len(messages)}
 
 if __name__ == "__main__":
     import uvicorn

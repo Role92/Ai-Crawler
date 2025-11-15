@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import TelegramManager from './TelegramManager';
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -16,6 +17,7 @@ const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
 const DeepWebScanner = () => {
+  const [currentView, setCurrentView] = useState('scanner'); // 'scanner' or 'telegram'
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -265,9 +267,38 @@ const DeepWebScanner = () => {
     defaultCreds: results.filter(r => r.default_credentials).length
   };
 
+  // Render Telegram Manager if selected
+  if (currentView === 'telegram') {
+    return <TelegramManager />;
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white p-6">
       <div className="max-w-7xl mx-auto">
+        {/* Navigation */}
+        <div className="mb-6 flex gap-3">
+          <button
+            onClick={() => setCurrentView('scanner')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'scanner'
+                ? 'bg-purple-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            🌐 Scanner
+          </button>
+          <button
+            onClick={() => setCurrentView('telegram')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'telegram'
+                ? 'bg-purple-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            📱 Telegram Manager
+          </button>
+        </div>
+
         <div className="mb-8">
           <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
             Deep Web Scanner Pro
