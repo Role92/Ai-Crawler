@@ -177,7 +177,9 @@ const DeepWebScanner = () => {
       credentials: <KeyIcon />,
       upload: <UploadIcon />,
       backup: <ArchiveIcon />,
-      sensitive: <AlertIcon />
+      sensitive: <AlertIcon />,
+      malicious: <AlertIcon />,
+      source_code: <FileIcon />
     };
     return icons[category] || <FileIcon />;
   };
@@ -188,7 +190,9 @@ const DeepWebScanner = () => {
       credentials: 'bg-red-500/20 text-red-400 border-red-500/30',
       upload: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
       backup: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
-      sensitive: 'bg-purple-500/20 text-purple-400 border-purple-500/30'
+      sensitive: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
+      malicious: 'bg-red-600/30 text-red-300 border-red-600/50',
+      source_code: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30'
     };
     return colors[category] || 'bg-gray-500/20 text-gray-400 border-gray-500/30';
   };
@@ -630,7 +634,7 @@ const DeepWebScanner = () => {
                               >
                                 <div className="flex items-center gap-3 flex-1">
                                   {getCategoryIcon(finding.category)}
-                                  <div>
+                                  <div className="flex-1">
                                     <a
                                       href={finding.url}
                                       target="_blank"
@@ -642,7 +646,30 @@ const DeepWebScanner = () => {
                                     </a>
                                     <div className="text-xs opacity-75 mt-1">
                                       Category: {finding.category.toUpperCase()}
+                                      {finding.has_secrets && (
+                                        <span className="ml-2 text-red-400 font-bold">
+                                          🔐 {finding.secrets.total_secrets} SECRET(S)!
+                                        </span>
+                                      )}
                                     </div>
+                                    {finding.has_secrets && finding.secrets && (
+                                      <div className="mt-2 space-y-1">
+                                        {finding.secrets.findings.map((secret, sidx) => (
+                                          <div key={sidx} className="text-xs bg-red-900/20 border border-red-500/30 rounded px-2 py-1">
+                                            <span className={`font-bold ${
+                                              secret.severity === 'CRITICAL' ? 'text-red-400' :
+                                              secret.severity === 'HIGH' ? 'text-orange-400' : 'text-yellow-400'
+                                            }`}>
+                                              [{secret.severity}]
+                                            </span>
+                                            <span className="text-purple-300 ml-2">{secret.type.replace(/_/g, ' ').toUpperCase()}</span>
+                                            <div className="text-slate-400 font-mono mt-1 break-all text-xs">
+                                              {secret.value}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                                 <div className="text-xs opacity-75">

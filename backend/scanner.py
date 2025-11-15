@@ -59,7 +59,13 @@ INTERESTING_PATTERNS = {
     'backup': ['.sql', '.zip', '.tar.gz', '.bak', 'backup', 'dump.sql',
                '.tar', '.rar', 'database.sql'],
     'sensitive': ['id_rsa', '.pem', '.key', 'private', 'secret', 'privatekey',
-                  '.pfx', '.p12']
+                  '.pfx', '.p12'],
+    'malicious': ['shell.php', 'webshell', 'backdoor', 'c99.php', 'r57.php',
+                  'cmd.php', 'exploit', 'payload', 'reverse_shell', 'mimikatz',
+                  'metasploit', 'rootkit', 'keylogger', 'ransomware', 'crypter',
+                  '.exe', '.bat', '.vbs', '.ps1', '.sh', 'nc.exe', 'netcat'],
+    'source_code': ['.js', '.py', '.php', '.txt', '.log', '.conf', '.cfg',
+                    '.json', '.xml', '.yml', '.yaml']
 }
 
 # Common default credentials for various systems
@@ -185,8 +191,104 @@ def check_vulnerabilities(server_header: str) -> List[Dict[str, str]]:
 
     return vulnerabilities
 
+def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
+    """Scan a file for sensitive information like API keys, tokens, etc."""
+    try:
+        # Only scan text-based files
+        text_extensions = ['.js', '.py', '.php', '.txt', '.log', '.conf', '.cfg',
+                          '.json', '.xml', '.yml', '.yaml', '.env', '.config', '.ini']
+
+        if not any(filename.lower().endswith(ext) for ext in text_extensions):
+            return None
+
+        # Skip large files to avoid memory issues
+        response = requests.head(url, timeout=5, verify=False)
+        content_length = response.headers.get('content-length')
+        if content_length and int(content_length) > 1024 * 1024:  # Skip files > 1MB
+            return None
+
+        # Download and scan the file
+        response = requests.get(url, timeout=10, verify=False)
+        if response.status_code != 200:
+            return None
+
+        content = response.text
+        findings = []
+
+        # Telegram Bot Token pattern: looks like 123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ
+        telegram_pattern = r'\d{8,10}:[A-Za-z0-9_-]{35}'
+        telegram_matches = re.findall(telegram_pattern, content)
+        for match in telegram_matches:
+            findings.append({
+                'type': 'telegram_bot_token',
+                'value': match,
+                'severity': 'CRITICAL'
+            })
+
+        # Generic API key patterns
+        api_patterns = {
+            'aws_access_key': r'AKIA[0-9A-Z]{16}',
+            'aws_secret_key': r'[0-9a-zA-Z/+=]{40}',
+            'github_token': r'ghp_[0-9a-zA-Z]{36}',
+            'slack_token': r'xox[baprs]-[0-9]{10,12}-[0-9]{10,12}-[0-9a-zA-Z]{24,32}',
+            'stripe_key': r'sk_live_[0-9a-zA-Z]{24}',
+            'google_api': r'AIza[0-9A-Za-z-_]{35}',
+            'discord_token': r'[MN][A-Za-z\d]{23}\.[\w-]{6}\.[\w-]{27}',
+            'discord_webhook': r'discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+',
+            'private_key': r'-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----',
+        }
+
+        for key_type, pattern in api_patterns.items():
+            matches = re.findall(pattern, content)
+            for match in matches:
+                findings.append({
+                    'type': key_type,
+                    'value': match[:50] + '...' if len(match) > 50 else match,
+                    'severity': 'HIGH'
+                })
+
+        # Database connection strings
+        db_patterns = [
+            r'mysql://[^:]+:[^@]+@[^/]+',
+            r'postgresql://[^:]+:[^@]+@[^/]+',
+            r'mongodb://[^:]+:[^@]+@[^/]+',
+            r'redis://[^:]+:[^@]+@[^/]+',
+        ]
+
+        for pattern in db_patterns:
+            matches = re.findall(pattern, content)
+            for match in matches:
+                findings.append({
+                    'type': 'database_connection_string',
+                    'value': match[:50] + '...' if len(match) > 50 else match,
+                    'severity': 'HIGH'
+                })
+
+        # Email addresses (for context)
+        email_pattern = r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}'
+        emails = re.findall(email_pattern, content)
+        if len(emails) > 5:  # Only report if many emails found
+            findings.append({
+                'type': 'email_addresses',
+                'value': f'{len(emails)} email addresses found',
+                'severity': 'LOW'
+            })
+
+        if findings:
+            return {
+                'filename': filename,
+                'url': url,
+                'findings': findings,
+                'total_secrets': len(findings)
+            }
+
+        return None
+
+    except Exception as e:
+        return None
+
 def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str, Any]]:
-    """Test default credentials on login forms"""
+    """Test default credentials on login forms with precise validation"""
     try:
         # Find login form
         forms = soup.find_all('form')
@@ -230,6 +332,27 @@ def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str
         session = requests.Session()
         session.headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
 
+        # Extended failure indicators for more precise detection
+        fail_indicators = [
+            'login failed', 'login incorrect', 'authentication failed',
+            'invalid username', 'invalid password', 'invalid credentials',
+            'incorrect username', 'incorrect password', 'incorrect credentials',
+            'wrong username', 'wrong password', 'wrong credentials',
+            'access denied', 'unauthorized', 'authentication error',
+            'bad credentials', 'invalid login', 'failed to login',
+            'failed to authenticate', 'login error', 'auth failed',
+            'could not log in', 'unable to login', 'login unsuccessful',
+            'authentication unsuccessful', 'please try again',
+            'user not found', 'password is incorrect'
+        ]
+
+        # Success indicators (must be present for content-based success)
+        success_indicators = [
+            'dashboard', 'welcome back', 'logged in', 'logout',
+            'sign out', 'my account', 'profile', 'settings',
+            'successfully logged', 'login successful'
+        ]
+
         # Test only the first 5 most common credentials to avoid lockouts
         for cred in DEFAULT_CREDENTIALS[:5]:
             try:
@@ -251,38 +374,93 @@ def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str
                 else:
                     response = session.post(target_url, data=data, timeout=10, verify=False, allow_redirects=False)
 
-                # Check for successful login indicators
-                # 1. HTTP redirect (302, 301)
+                response_text_lower = response.text.lower()
+
+                # Check for explicit failure indicators first (highest priority)
+                has_fail_indicator = any(indicator in response_text_lower for indicator in fail_indicators)
+
+                if has_fail_indicator:
+                    # Explicit failure detected, skip this credential
+                    time.sleep(0.5)
+                    continue
+
+                # Method 1: HTTP redirect (most reliable)
                 if response.status_code in [301, 302, 303, 307, 308]:
                     redirect_location = response.headers.get('Location', '')
-                    # Check if redirect is not back to login page
-                    if not any(x in redirect_location.lower() for x in ['login', 'signin', 'auth', 'error']):
+                    redirect_lower = redirect_location.lower()
+
+                    # Check if redirect is NOT back to login/error page
+                    bad_redirects = ['login', 'signin', 'sign-in', 'auth', 'error', 'fail', 'denied']
+                    is_bad_redirect = any(x in redirect_lower for x in bad_redirects)
+
+                    # Also check if redirect is to a different path (not same page)
+                    is_different_page = redirect_location and redirect_location != target_url
+
+                    if is_different_page and not is_bad_redirect:
+                        # Double-check: Follow redirect and verify no login form present
+                        try:
+                            follow_response = session.get(urljoin(url, redirect_location), timeout=10, verify=False)
+                            follow_soup = BeautifulSoup(follow_response.text, 'html.parser')
+
+                            # Check if there's still a login form (indicates failed login)
+                            has_login_form_after = bool(follow_soup.find_all('input', {'type': 'password'}))
+
+                            # Check for failure indicators in redirected page
+                            follow_text_lower = follow_response.text.lower()
+                            has_fail_in_redirect = any(indicator in follow_text_lower for indicator in fail_indicators)
+
+                            if not has_login_form_after and not has_fail_in_redirect:
+                                return {
+                                    'credentials_found': True,
+                                    'username': cred['username'],
+                                    'password': cred['password'],
+                                    'credential_type': cred['description'],
+                                    'login_url': target_url,
+                                    'redirect_location': redirect_location
+                                }
+                        except:
+                            pass
+
+                # Method 2: HTTP 200 with success indicators and NO failure indicators
+                elif response.status_code == 200:
+                    # Check for success indicators
+                    has_success = any(indicator in response_text_lower for indicator in success_indicators)
+
+                    # Check if original login form is gone (strong indicator of success)
+                    response_soup = BeautifulSoup(response.text, 'html.parser')
+                    has_login_form = bool(response_soup.find_all('input', {'type': 'password'}))
+
+                    # Content changed significantly from original page
+                    content_changed = len(response.text) != len(soup.prettify())
+
+                    # Success criteria:
+                    # 1. Has success indicators OR login form disappeared
+                    # 2. NO failure indicators
+                    # 3. Content changed from original
+                    if (has_success or not has_login_form) and content_changed:
                         return {
                             'credentials_found': True,
                             'username': cred['username'],
                             'password': cred['password'],
                             'credential_type': cred['description'],
                             'login_url': target_url,
-                            'redirect_location': redirect_location
+                            'redirect_location': None
                         }
 
-                # 2. Success in response content
-                success_indicators = ['dashboard', 'welcome', 'logout', 'successful', 'success']
-                fail_indicators = ['invalid', 'incorrect', 'failed', 'error', 'wrong']
+                # Method 3: Other success status codes
+                elif response.status_code in [200, 201, 204]:
+                    # Some APIs return 200/201 on successful auth without redirect
+                    has_success = any(indicator in response_text_lower for indicator in success_indicators)
 
-                response_text_lower = response.text.lower()
-                has_success = any(indicator in response_text_lower for indicator in success_indicators)
-                has_fail = any(indicator in response_text_lower for indicator in fail_indicators)
-
-                if has_success and not has_fail:
-                    return {
-                        'credentials_found': True,
-                        'username': cred['username'],
-                        'password': cred['password'],
-                        'credential_type': cred['description'],
-                        'login_url': target_url,
-                        'redirect_location': None
-                    }
+                    if has_success:
+                        return {
+                            'credentials_found': True,
+                            'username': cred['username'],
+                            'password': cred['password'],
+                            'credential_type': cred['description'],
+                            'login_url': target_url,
+                            'redirect_location': None
+                        }
 
                 # Small delay to avoid triggering rate limits
                 time.sleep(0.5)
@@ -373,7 +551,7 @@ class DirectoryCrawler:
             
             for file_info in files:
                 category = self.check_interesting_file(file_info['name'])
-                
+
                 if category:
                     finding = {
                         'url': file_info['url'],
@@ -382,9 +560,21 @@ class DirectoryCrawler:
                         'size': file_info['size'],
                         'parent_directory': url
                     }
+
+                    # Scan source code and config files for secrets
+                    if category in ['source_code', 'config']:
+                        print(f"[SECRETS] Scanning {file_info['name']} for secrets...")
+                        secrets = scan_file_for_secrets(file_info['url'], file_info['name'])
+                        if secrets:
+                            finding['secrets'] = secrets
+                            finding['has_secrets'] = True
+                            print(f"[SECRETS FOUND] {file_info['name']} - {secrets['total_secrets']} secrets found")
+                            for secret in secrets['findings']:
+                                print(f"                [{secret['severity']}] {secret['type']}: {secret['value'][:50]}...")
+
                     local_findings.append(finding)
                     self.findings.append(finding)
-                
+
                 if file_info['is_directory'] and depth < self.max_depth:
                     sub_findings = self.crawl_directory(file_info['url'], depth + 1)
                     local_findings.extend(sub_findings)
