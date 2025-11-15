@@ -226,26 +226,52 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
                 'severity': 'CRITICAL'
             })
 
-        # Generic API key patterns
+        # Generic API key patterns with proper validation
         api_patterns = {
             'aws_access_key': r'AKIA[0-9A-Z]{16}',
-            'aws_secret_key': r'[0-9a-zA-Z/+=]{40}',
             'github_token': r'ghp_[0-9a-zA-Z]{36}',
+            'github_oauth': r'gho_[0-9a-zA-Z]{36}',
+            'github_app_token': r'(ghu|ghs)_[0-9a-zA-Z]{36}',
+            'github_refresh_token': r'ghr_[0-9a-zA-Z]{36}',
             'slack_token': r'xox[baprs]-[0-9]{10,12}-[0-9]{10,12}-[0-9a-zA-Z]{24,32}',
-            'stripe_key': r'sk_live_[0-9a-zA-Z]{24}',
-            'google_api': r'AIza[0-9A-Za-z-_]{35}',
+            'slack_webhook': r'https://hooks\.slack\.com/services/T[a-zA-Z0-9_]+/B[a-zA-Z0-9_]+/[a-zA-Z0-9_]+',
+            'stripe_live_key': r'sk_live_[0-9a-zA-Z]{24,}',
+            'stripe_test_key': r'sk_test_[0-9a-zA-Z]{24,}',
+            'google_api': r'AIza[0-9A-Za-z\-_]{35}',
             'discord_token': r'[MN][A-Za-z\d]{23}\.[\w-]{6}\.[\w-]{27}',
             'discord_webhook': r'discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+',
             'private_key': r'-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----',
+            'heroku_api': r'[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}',
+            'mailgun_api': r'key-[0-9a-zA-Z]{32}',
+            'twilio_api': r'SK[0-9a-fA-F]{32}',
+            'sendgrid_api': r'SG\.[0-9A-Za-z\-_]{22}\.[0-9A-Za-z\-_]{43}',
+            'jwt_token': r'eyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+',
         }
+
+        # AWS Secret Key - more specific pattern (must be preceded by context)
+        aws_secret_pattern = r'(?i)(aws.{0,20}secret.{0,20}key.{0,20}[=:]\s*["\']?)([A-Za-z0-9/+=]{40})(["\']?)'
+        aws_secret_matches = re.findall(aws_secret_pattern, content)
+        for match in aws_secret_matches:
+            # match[1] is the actual key
+            findings.append({
+                'type': 'aws_secret_key',
+                'value': match[1],
+                'severity': 'CRITICAL'
+            })
 
         for key_type, pattern in api_patterns.items():
             matches = re.findall(pattern, content)
             for match in matches:
+                # Additional validation for certain key types
+                if key_type == 'jwt_token':
+                    # Skip very short JWT tokens (likely not real)
+                    if len(match) < 50:
+                        continue
+
                 findings.append({
                     'type': key_type,
                     'value': match[:50] + '...' if len(match) > 50 else match,
-                    'severity': 'HIGH'
+                    'severity': 'CRITICAL' if 'private_key' in key_type or 'secret' in key_type else 'HIGH'
                 })
 
         # Database connection strings
@@ -614,14 +640,18 @@ def take_screenshot(url: str) -> Optional[str]:
                 return None
             
             browser.close()
-            
+
             timestamp = int(time.time())
-            filename = f"screenshots/{timestamp}_{urlparse(url).netloc.replace(':', '_')}.png"
-            Path("screenshots").mkdir(exist_ok=True)
-            with open(filename, 'wb') as f:
+            screenshots_dir = Path("/app/screenshots")
+            screenshots_dir.mkdir(exist_ok=True)
+
+            filename = f"{timestamp}_{urlparse(url).netloc.replace(':', '_')}.png"
+            filepath = screenshots_dir / filename
+
+            with open(filepath, 'wb') as f:
                 f.write(screenshot_bytes)
-            
-            print(f"[SCREENSHOT] Saved: {filename}")
+
+            print(f"[SCREENSHOT] Saved: {filepath}")
             return base64.b64encode(screenshot_bytes).decode('utf-8')
     except Exception as e:
         print(f"[ERROR] Screenshot failed for {url}: {e}")
@@ -819,6 +849,20 @@ class DeepWebScanner:
                 if findings:
                     result['findings'] = findings
                     result['findings_count'] = len(findings)
+
+                    # Aggregate secrets from all findings
+                    all_secrets = []
+                    for finding in findings:
+                        if finding.get('has_secrets') and finding.get('secrets'):
+                            all_secrets.extend(finding['secrets']['findings'])
+
+                    if all_secrets:
+                        result['has_secrets'] = True
+                        result['secrets'] = {
+                            'total_secrets': len(all_secrets),
+                            'findings': all_secrets
+                        }
+
                     send_discord_notification(findings, url, vulns)
                     self.stats['interesting_findings'] += len(findings)
                 else:
