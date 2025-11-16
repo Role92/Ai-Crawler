@@ -9,6 +9,8 @@ from database import db
 from telegram_manager import telegram_manager
 from smb_scanner import SMBScanner
 import threading
+import time
+from datetime import datetime, timedelta
 
 app = FastAPI()
 
@@ -32,6 +34,13 @@ active_smb_scanner = None
 active_connections: List[WebSocket] = []
 last_stats_update = 0
 
+# Watchdog state
+watchdog_enabled = False
+watchdog_thread = None
+last_ip_tracked = None
+last_ip_timestamp = None
+scan_config_backup = None
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
@@ -49,6 +58,86 @@ async def send_update(message: dict):
         except:
             pass
 
+def watchdog_monitor():
+    """Monitor scanner for stuck state and restart if necessary"""
+    global active_scanner, last_ip_tracked, last_ip_timestamp, watchdog_enabled, scan_config_backup
+
+    print("[WATCHDOG] Started monitoring scanner")
+    stuck_timeout = timedelta(minutes=30)
+
+    while watchdog_enabled:
+        try:
+            time.sleep(60)  # Check every minute
+
+            if not active_scanner or not active_scanner.running:
+                print("[WATCHDOG] Scanner not running, monitoring paused")
+                continue
+
+            current_ip = active_scanner.stats.get('current_ip')
+
+            if not current_ip:
+                continue
+
+            # Check if IP changed
+            if current_ip != last_ip_tracked:
+                print(f"[WATCHDOG] IP changed: {last_ip_tracked} -> {current_ip}")
+                last_ip_tracked = current_ip
+                last_ip_timestamp = datetime.now()
+            else:
+                # Same IP, check how long
+                time_stuck = datetime.now() - last_ip_timestamp
+
+                if time_stuck > stuck_timeout:
+                    print(f"[WATCHDOG] ⚠️ Scanner stuck on {current_ip} for {time_stuck}")
+                    print(f"[WATCHDOG] Restarting scanner...")
+
+                    # Stop current scanner
+                    active_scanner.stop()
+                    time.sleep(5)
+
+                    # Restart with same config
+                    if scan_config_backup:
+                        print(f"[WATCHDOG] Restarting scan with config: {scan_config_backup}")
+
+                        active_scanner = DeepWebScanner(
+                            ports=scan_config_backup['ports'],
+                            callback=scanner_callback,
+                            test_credentials=scan_config_backup.get('test_credentials', False)
+                        )
+                        active_scanner.running = True
+
+                        def run_scan():
+                            if scan_config_backup.get('input_file'):
+                                active_scanner.scan_from_file(
+                                    scan_config_backup['input_file'],
+                                    max_workers=scan_config_backup['threads']
+                                )
+                            elif scan_config_backup.get('ip_range'):
+                                active_scanner.scan_ip_range(
+                                    scan_config_backup['ip_range'],
+                                    max_workers=scan_config_backup['threads']
+                                )
+
+                        thread = threading.Thread(target=run_scan, daemon=True)
+                        thread.start()
+
+                        # Reset tracking
+                        last_ip_tracked = None
+                        last_ip_timestamp = datetime.now()
+
+                        print("[WATCHDOG] Scanner restarted successfully")
+                    else:
+                        print("[WATCHDOG] No config backup available, cannot restart")
+                else:
+                    minutes_stuck = int(time_stuck.total_seconds() / 60)
+                    if minutes_stuck > 0 and minutes_stuck % 5 == 0:  # Log every 5 minutes
+                        print(f"[WATCHDOG] Scanner on {current_ip} for {minutes_stuck} minutes")
+
+        except Exception as e:
+            print(f"[WATCHDOG] Error: {e}")
+
+    print("[WATCHDOG] Stopped monitoring")
+
 def scanner_callback(data):
     global last_stats_update
     import time
@@ -64,10 +153,19 @@ def scanner_callback(data):
 
 @app.post("/api/scan/start")
 async def start_scan(config: ScanConfig):
-    global active_scanner
+    global active_scanner, watchdog_enabled, watchdog_thread, scan_config_backup, last_ip_timestamp
 
     if active_scanner and active_scanner.running:
         return {"error": "Scan already running"}
+
+    # Backup config for watchdog restart
+    scan_config_backup = {
+        'ip_range': config.ip_range,
+        'input_file': config.input_file,
+        'ports': config.ports,
+        'threads': config.threads,
+        'test_credentials': config.test_credentials
+    }
 
     active_scanner = DeepWebScanner(
         ports=config.ports,
@@ -81,17 +179,28 @@ async def start_scan(config: ScanConfig):
             active_scanner.scan_from_file(config.input_file, max_workers=config.threads)
         elif config.ip_range:
             active_scanner.scan_ip_range(config.ip_range, max_workers=config.threads)
-    
+
     thread = threading.Thread(target=run_scan, daemon=True)
     thread.start()
-    
+
+    # Start watchdog if not already running
+    if not watchdog_enabled:
+        watchdog_enabled = True
+        last_ip_timestamp = datetime.now()
+        watchdog_thread = threading.Thread(target=watchdog_monitor, daemon=True)
+        watchdog_thread.start()
+        print("[WATCHDOG] Enabled for this scan")
+
     return {"status": "started"}
 
 @app.post("/api/scan/stop")
 async def stop_scan():
-    global active_scanner
+    global active_scanner, watchdog_enabled
     if active_scanner:
         active_scanner.stop()
+    # Disable watchdog when manually stopping
+    watchdog_enabled = False
+    print("[WATCHDOG] Disabled (manual stop)")
     return {"status": "stopped"}
 
 @app.get("/api/scan/status")
