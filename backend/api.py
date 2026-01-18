@@ -402,6 +402,106 @@ async def get_smb_results():
         return {"results": active_smb_scanner.results}
     return {"results": []}
 
+# API Key Management Endpoints
+
+from api_key_tester import api_key_tester
+
+class APIKeyInput(BaseModel):
+    key_type: str
+    key_value: str
+    key_name: Optional[str] = None
+    notes: Optional[str] = None
+
+@app.post("/api/apikeys/add")
+async def add_api_key(input: APIKeyInput):
+    """Add a new API key"""
+    key_type = input.key_type.strip().lower()
+    key_value = input.key_value.strip()
+
+    if not key_type or not key_value:
+        return {"success": False, "error": "Key type and value are required"}
+
+    success = db.save_api_key(
+        key_type=key_type,
+        key_value=key_value,
+        key_name=input.key_name,
+        source='manual',
+        notes=input.notes
+    )
+
+    if success:
+        return {"success": True, "message": "API key added successfully"}
+    return {"success": False, "error": "Failed to save API key"}
+
+@app.get("/api/apikeys")
+async def get_api_keys(
+    key_type: Optional[str] = Query(None),
+    is_valid: Optional[bool] = Query(None)
+):
+    """Get all API keys with optional filters"""
+    keys = db.get_api_keys(key_type=key_type, is_valid=is_valid)
+
+    # Mask the key values for security
+    for key in keys:
+        if key.get('key_value'):
+            value = key['key_value']
+            if len(value) > 20:
+                key['key_value_masked'] = value[:8] + '...' + value[-8:]
+            else:
+                key['key_value_masked'] = value[:4] + '...' + value[-4:]
+            # Keep full value for testing but mark it
+            key['key_value_full'] = value
+
+    summary = db.get_api_keys_summary()
+
+    return {
+        "keys": keys,
+        "summary": summary,
+        "supported_test_types": api_key_tester.get_supported_types()
+    }
+
+@app.post("/api/apikeys/{key_id}/test")
+async def test_api_key(key_id: int):
+    """Test an API key for validity"""
+    key_data = db.get_api_key_by_id(key_id)
+
+    if not key_data:
+        return {"success": False, "error": "API key not found"}
+
+    key_type = key_data.get('key_type')
+    key_value = key_data.get('key_value')
+
+    # Test the key
+    result = api_key_tester.test_key(key_type, key_value)
+
+    # Update the database with test result
+    if result['valid'] is not None:
+        db.update_api_key_test_result(key_id, result['valid'], result)
+
+    return {
+        "success": True,
+        "key_id": key_id,
+        "key_type": key_type,
+        "test_result": result
+    }
+
+@app.delete("/api/apikeys/{key_id}")
+async def delete_api_key(key_id: int):
+    """Delete an API key"""
+    success = db.delete_api_key(key_id)
+    return {"success": success}
+
+@app.get("/api/apikeys/summary")
+async def get_api_keys_summary():
+    """Get summary statistics for API keys"""
+    summary = db.get_api_keys_summary()
+    return {"summary": summary}
+
+@app.get("/api/apikeys/supported-types")
+async def get_supported_key_types():
+    """Get list of key types that support testing"""
+    return {"types": api_key_tester.get_supported_types()}
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

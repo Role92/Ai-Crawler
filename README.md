@@ -1,4 +1,4 @@
-# 🌐 Deep Web Scanner
+# Deep Web Scanner
 
 <div align="center">
 
@@ -13,85 +13,97 @@
 
 ---
 
-## ✨ Features
+## Features
 
-### 🔍 **Intelligent Scanning**
+### Web Scanner
 - **Multi-Format Input** - IP ranges, CIDR notation, single IPs
 - **Randomized Scanning** - Avoids predictable patterns
-- **Multi-Port Support** - Scan multiple ports simultaneously
-- **Real-time Progress** - Live IP range and scan statistics
-
-### 🎯 **Advanced Detection**
+- **Multi-Port Support** - 40+ common web service ports
+- **Real-time Progress** - Live IP range and scan statistics via WebSocket
 - **Directory Listings** - Automatically detects open directories
 - **Sensitive Files** - Config files, backups, credentials, keys
 - **Malicious Files** - Shells, backdoors, exploits detection
-- **Default Credentials** - Tests common login combinations
-- **Secrets Scanner** - Finds API keys, tokens, database credentials
-- **Vulnerability Detection** - Checks for known CVEs
+- **Default Credentials** - Tests 50+ common login combinations
+- **Vulnerability Detection** - Checks for known CVEs (Apache, Nginx, IIS, Tomcat)
 
-### 💾 **Data Persistence**
-- **SQLite Database** - All findings stored persistently
-- **Survives Restarts** - Data retained after page refresh
-- **Export Ready** - JSON format for easy processing
+### Secrets & API Key Detection
+- **40+ API Key Patterns** - Detects keys from major services
+- **Password Hash Detection** - bcrypt, MD5, SHA, Argon2, scrypt, phpass, Django PBKDF2
+- **Auto-Ingestion** - Found API keys are automatically saved and tested
+- **Invalid Key Cleanup** - Invalid keys are automatically deleted
+- **Copy to Clipboard** - One-click copy for valid API keys
 
-### 🎨 **Modern Web Interface**
-- **Real-time Dashboard** - Live scan statistics
-- **WebSocket Updates** - Instant finding notifications
-- **Category Filtering** - Filter by file type or category
-- **Responsive Design** - Works on all screen sizes
+**Detected API Key Types:**
+| Category | Services |
+|----------|----------|
+| AI/LLM | OpenAI, Anthropic, HuggingFace, Replicate |
+| Payment | Stripe (live/test/restricted), PayPal, Square |
+| Cloud | AWS, Azure, GCP, DigitalOcean, Linode |
+| Communication | Twilio, SendGrid, Mailchimp, Mailgun, Slack |
+| Social | GitHub, Discord, Facebook, Twitter, Twitch, Instagram |
+| E-commerce | Shopify |
+| Package Managers | npm, PyPI, RubyGems |
 
-### 📸 **Automated Screenshots**
-- **Visual Evidence** - Screenshots of directory listings
-- **Playwright Integration** - Headless browser automation
+### SMB Scanner
+- **Share Discovery** - Find accessible SMB shares
+- **Permission Testing** - Check read/write access
+- **File Enumeration** - List files in accessible shares
 
-### 🔔 **Notifications**
+### Telegram Manager
+- **Bot Token Management** - Store and manage Telegram bot tokens
+- **Message Fetching** - Retrieve messages from bot conversations
+- **Webhook Display** - Shows active webhook URLs if configured
+- **Capability Detection** - Tests read/send/webhook permissions
+
+### API Key Manager
+- **Centralized Storage** - Store all discovered API keys
+- **Validity Testing** - Test keys against their respective APIs
+- **Auto-Discovery** - Keys found during scans are automatically added
+- **Smart Cleanup** - Invalid keys are automatically removed
+- **Copy Button** - Quick copy valid keys to clipboard
+- **Filtering** - Filter by type or validity status
+
+### Database Query
+- **Full Search** - Query all scan findings
+- **Category Filtering** - Filter by finding type
+- **Export Options** - JSON/CSV export
+
+### Notifications
 - **Discord Integration** - Real-time alerts for findings
-- **Customizable Webhooks** - Send alerts anywhere
+- **API Key Alerts** - Found secrets included in Discord notifications
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
-### One-Line Deployment
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/YOUR_USERNAME/deepweb-scanner/main/deploy.sh | bash
-```
-
-Or use the deployment script:
+### Docker Deployment (Recommended)
 
 ```bash
-./deploy.sh
-```
-
-### Manual Deployment
-
-```bash
-# 1. Clone the repository
+# Clone the repository
 git clone https://github.com/YOUR_USERNAME/deepweb-scanner.git
 cd deepweb-scanner
 
-# 2. Configure Discord webhook (optional)
+# Configure Discord webhook (optional)
 echo 'DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK' > .env
 
-# 3. Add IP ranges to scan
+# Add IP ranges to scan
 cat > input/ip_ranges.txt << 'EOF'
 # Add your IP ranges here
 192.168.1.0-192.168.1.255
 10.0.0.0/24
 EOF
 
-# 4. Deploy with Docker
+# Deploy with Docker
 docker-compose up -d
 
-# 5. Access the web interface
+# Access the web interface
 echo "Web UI: http://localhost:3000"
 echo "API Docs: http://localhost:8000/docs"
 ```
 
 ---
 
-## 📋 Requirements
+## Requirements
 
 - **Docker** and **Docker Compose** (recommended)
 - OR **Python 3.11+** and **Node.js 18+** (manual install)
@@ -100,7 +112,7 @@ echo "API Docs: http://localhost:8000/docs"
 
 ---
 
-## 🛠️ Configuration
+## Configuration
 
 ### Input File Format
 
@@ -129,119 +141,140 @@ Create `.env` file:
 DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_TOKEN
 ```
 
-### Scan Configuration
+### Default Ports Scanned
 
-Default ports scanned: `80, 443, 8080, 8081, 3000, 3128, 5000, 8443, 4434`
-
-Modify in web interface or `docker-compose.yml`
-
----
-
-## 📊 What It Finds
-
-### 🗂️ **File Categories**
-
-| Category | Description | Examples |
-|----------|-------------|----------|
-| **Config** | Configuration files | `.env`, `config.php`, `web.config` |
-| **Credentials** | Password files | `passwords.txt`, `.htpasswd`, `users.txt` |
-| **Backups** | Backup archives | `.sql`, `.zip`, `.tar.gz`, `backup/` |
-| **Sensitive** | Private keys & certs | `id_rsa`, `.pem`, `.key`, `.pfx` |
-| **Upload** | File upload endpoints | `upload.php`, `uploader.aspx` |
-| **Malicious** | Potential threats | Webshells, backdoors, exploits |
-| **Source Code** | Exposed code | `.git`, `.env`, `package.json` |
-
-### 🔐 **Security Checks**
-
-- ✅ **Default Credentials** - Tests 50+ common username/password combinations
-- ✅ **CVE Detection** - Checks Apache, Nginx, IIS, Tomcat for known vulnerabilities
-- ✅ **Secrets Scanning** - Finds API keys, tokens, database URLs in files
-- ✅ **Login Forms** - Detects authentication pages
-
-### 📦 **Secret Types Detected**
-
-- Telegram Bot Tokens
-- AWS Access Keys
-- GitHub Personal Access Tokens
-- Slack Tokens
-- Stripe API Keys
-- Google API Keys
-- Discord Webhooks/Tokens
-- SSH Private Keys
-- Database Connection Strings (MySQL, PostgreSQL, MongoDB, Redis)
+```
+80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070,
+8081, 8181, 5001, 8880, 9080, 9090, 4433, 8082, 8083, 8084, 8085,
+8086, 8087, 8088, 8089, 8090, 8091, 3001, 3030, 4000, 4200, 4443,
+5050, 5500, 6000, 6080, 9443
+```
 
 ---
 
-## 🖥️ Usage
+## Web Interface
 
-### Web Interface
+### Navigation Tabs
 
-1. **Start Scan**
-   - Navigate to http://localhost:3000
-   - Click "Start Scan"
-   - Monitor real-time progress
+| Tab | Description |
+|-----|-------------|
+| **Scanner** | Main IP scanning interface |
+| **SMB** | SMB share scanner |
+| **Telegram Manager** | Telegram bot token management |
+| **Database Query** | Search all findings |
+| **API Keys** | Manage discovered API keys |
 
-2. **View Results**
-   - Filter by category
-   - Click on findings for details
-   - Results persist after refresh
+### Scanner Features
 
-3. **Stop Scan**
-   - Click "Stop Scan" to halt scanning
-   - Partial results are saved
+1. **Start/Stop Scan** - Control scanning with real-time progress
+2. **Credential Testing** - Optional default credential testing (requires confirmation)
+3. **Live Statistics** - IPs scanned, sites found, open directories, sensitive files
+4. **Result Filtering** - Filter by: All, Open Directories, Login Pages, Sensitive Files, Vulnerabilities, Default Creds
+5. **Export** - JSON and CSV export options
 
-### API Endpoints
+### API Key Manager Features
 
+1. **Add Keys Manually** - Select type, paste key, add optional name/notes
+2. **Auto-Discovery** - Keys found during scans appear automatically
+3. **Test Keys** - Click "Test" to validate against the service's API
+4. **Copy Valid Keys** - Green "Copy" button for valid keys only
+5. **Delete Keys** - Remove unwanted keys
+6. **Filter** - By type (OpenAI, Stripe, etc.) or status (Valid, Invalid, Untested)
+
+---
+
+## API Endpoints
+
+### Scan Control
 ```bash
 # Check scan status
 curl http://localhost:8000/api/scan/status
 
-# Get findings
-curl http://localhost:8000/api/results
-
-# Filter by category
-curl http://localhost:8000/api/results?category=config
-
 # Start scan
 curl -X POST http://localhost:8000/api/scan/start \
   -H "Content-Type: application/json" \
-  -d '{"input_file": "/app/input/ip_ranges.txt", "threads": 50}'
+  -d '{"input_file": "/app/input/ip_ranges.txt", "threads": 100}'
 
 # Stop scan
 curl -X POST http://localhost:8000/api/scan/stop
 ```
 
+### Results
+```bash
+# Get findings
+curl http://localhost:8000/api/results
+
+# Filter by category
+curl "http://localhost:8000/api/results?category=config"
+```
+
+### API Keys
+```bash
+# List all API keys
+curl http://localhost:8000/api/apikeys
+
+# Add new key
+curl -X POST http://localhost:8000/api/apikeys/add \
+  -H "Content-Type: application/json" \
+  -d '{"key_type": "openai", "key_value": "sk-...", "key_name": "My Key"}'
+
+# Test a key
+curl -X POST http://localhost:8000/api/apikeys/1/test
+
+# Delete a key
+curl -X DELETE http://localhost:8000/api/apikeys/1
+```
+### Telegram
+```bash
+# List tokens
+curl http://localhost:8000/api/telegram/tokens
+
+# Add token
+curl -X POST http://localhost:8000/api/telegram/tokens/add \
+  -H "Content-Type: application/json" \
+  -d '{"token": "123456789:ABC..."}'
+
+# Fetch messages
+curl -X POST http://localhost:8000/api/telegram/tokens/1/fetch
+```
+
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 deepweb-scanner/
 ├── backend/
-│   ├── scanner.py          # Core scanning logic
-│   ├── api.py             # FastAPI REST API
-│   ├── database.py        # SQLite persistence
+│   ├── scanner.py           # Core scanning logic + secret detection
+│   ├── api.py               # FastAPI REST API
+│   ├── database.py          # SQLite persistence
+│   ├── api_key_tester.py    # API key validation
+│   ├── telegram_manager.py  # Telegram bot management
+│   ├── smb_scanner.py       # SMB share scanning
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   └── App.jsx        # React UI
+│   │   ├── App.jsx          # Main React app + Scanner
+│   │   ├── APIKeyManager.jsx # API key management UI
+│   │   ├── TelegramManager.jsx
+│   │   ├── DatabaseQuery.jsx
+│   │   └── SMBScanner.jsx
 │   ├── Dockerfile
 │   └── package.json
 ├── input/
-│   └── ip_ranges.txt      # Target IP ranges
+│   └── ip_ranges.txt        # Target IP ranges
 ├── data/
-│   └── scanner.db         # SQLite database (auto-created)
-├── results/               # JSON scan results
-├── screenshots/           # Automated screenshots
+│   └── scanner.db           # SQLite database (auto-created)
+├── results/                 # JSON scan results
+├── screenshots/             # Automated screenshots
 ├── docker-compose.yml
-├── deploy.sh             # Automated deployment script
 └── README.md
 ```
 
 ---
 
-## 🔧 Development
+## Development
 
 ### Manual Installation
 
@@ -263,13 +296,6 @@ npm install
 npm start
 ```
 
-### Database
-
-- **Location:** `data/scanner.db`
-- **Type:** SQLite with WAL mode
-- **Schema:** Findings, scan stats, sessions
-- **Persistence:** Survives container restarts
-
 ### Logs
 
 ```bash
@@ -282,18 +308,18 @@ docker logs -f deepweb-scanner-frontend
 
 ---
 
-## 🛡️ Security & Legal
+## Security & Legal
 
-### ⚠️ Important Notice
+### Important Notice
 
 **This tool is intended for authorized security testing only.**
 
-- ✅ **DO** use on systems you own or have explicit permission to test
-- ✅ **DO** use for security research in controlled environments
-- ✅ **DO** follow responsible disclosure practices
-- ❌ **DO NOT** use for unauthorized scanning
-- ❌ **DO NOT** use for illegal activities
-- ❌ **DO NOT** scan systems without permission
+- Use on systems you own or have explicit permission to test
+- Use for security research in controlled environments
+- Follow responsible disclosure practices
+- **DO NOT** use for unauthorized scanning
+- **DO NOT** use for illegal activities
+- **DO NOT** scan systems without permission
 
 ### Legal Considerations
 
@@ -304,18 +330,7 @@ docker logs -f deepweb-scanner-frontend
 
 ---
 
-## 🤝 Contributing
-
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Submit a pull request
-
----
-
-## 📝 License
+## License
 
 MIT License - See [LICENSE](LICENSE) file for details
 
@@ -323,7 +338,7 @@ MIT License - See [LICENSE](LICENSE) file for details
 
 ---
 
-## 🙏 Acknowledgments
+## Acknowledgments
 
 - Built with [FastAPI](https://fastapi.tiangolo.com/)
 - UI powered by [React](https://reactjs.org/)
@@ -332,17 +347,8 @@ MIT License - See [LICENSE](LICENSE) file for details
 
 ---
 
-## 📞 Support
-
-- **Issues:** [GitHub Issues](https://github.com/YOUR_USERNAME/deepweb-scanner/issues)
-- **Documentation:** [Wiki](https://github.com/YOUR_USERNAME/deepweb-scanner/wiki)
-
----
-
 <div align="center">
 
-**⭐ Star this repo if you find it useful!**
-
-Made with ❤️ for the security research community
+**Web UI:** http://localhost:3000 | **API Docs:** http://localhost:8000/docs
 
 </div>

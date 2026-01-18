@@ -15,6 +15,7 @@ import base64
 import os
 import random
 from database import db
+from api_key_tester import api_key_tester
 
 requests.packages.urllib3.disable_warnings()
 
@@ -228,24 +229,82 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
 
         # Generic API key patterns with proper validation
         api_patterns = {
+            # AWS
             'aws_access_key': r'AKIA[0-9A-Z]{16}',
+
+            # GitHub
             'github_token': r'ghp_[0-9a-zA-Z]{36}',
             'github_oauth': r'gho_[0-9a-zA-Z]{36}',
             'github_app_token': r'(ghu|ghs)_[0-9a-zA-Z]{36}',
             'github_refresh_token': r'ghr_[0-9a-zA-Z]{36}',
+
+            # Slack
             'slack_token': r'xox[baprs]-[0-9]{10,12}-[0-9]{10,12}-[0-9a-zA-Z]{24,32}',
             'slack_webhook': r'https://hooks\.slack\.com/services/T[a-zA-Z0-9_]+/B[a-zA-Z0-9_]+/[a-zA-Z0-9_]+',
-            'stripe_live_key': r'sk_live_[0-9a-zA-Z]{24,}',
-            'stripe_test_key': r'sk_test_[0-9a-zA-Z]{24,}',
+
+            # Stripe - Enhanced patterns
+            'stripe_secret_key': r'sk_(live|test)_[0-9a-zA-Z]{24,}',
+            'stripe_publishable_key': r'pk_(live|test)_[0-9a-zA-Z]{24,}',
+            'stripe_restricted_key': r'rk_(live|test)_[0-9a-zA-Z]{24,}',
+
+            # Google
             'google_api': r'AIza[0-9A-Za-z\-_]{35}',
+            'gcp_service_account': r'"type"\s*:\s*"service_account"',
+
+            # Discord
             'discord_token': r'[MN][A-Za-z\d]{23}\.[\w-]{6}\.[\w-]{27}',
             'discord_webhook': r'discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+',
+
+            # Private Keys
             'private_key': r'-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----',
-            'heroku_api': r'[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}',
-            'mailgun_api': r'key-[0-9a-zA-Z]{32}',
+
+            # AI/LLM API Keys
+            'openai_api_key': r'sk-[a-zA-Z0-9]{20}T3BlbkFJ[a-zA-Z0-9]{20}',
+            'openai_project_key': r'sk-proj-[a-zA-Z0-9_-]{80,}',
+            'anthropic_api_key': r'sk-ant-[a-zA-Z0-9_-]{40,}',
+            'huggingface_token': r'hf_[a-zA-Z0-9]{34}',
+            'replicate_token': r'r8_[a-zA-Z0-9]{40}',
+
+            # Cloud Providers
+            'azure_storage_key': r'[a-zA-Z0-9+/]{86}==',
+            'digitalocean_token': r'dop_v1_[a-f0-9]{64}',
+            'linode_token': r'[a-f0-9]{64}',
+
+            # Payment Processors
+            'paypal_client_id': r'A[a-zA-Z0-9_-]{79}',
+            'square_access_token': r'sq0atp-[a-zA-Z0-9_-]{22}',
+            'square_application': r'sq0idp-[a-zA-Z0-9_-]{22}',
+
+            # E-commerce
+            'shopify_api_key': r'shpat_[a-fA-F0-9]{32}',
+            'shopify_shared_secret': r'shpss_[a-fA-F0-9]{32}',
+            'shopify_access_token': r'shpca_[a-fA-F0-9]{32}',
+
+            # Social Media
+            'facebook_access_token': r'EAA[a-zA-Z0-9]+',
+            'twitter_bearer': r'AAAAAAAAAAAAAAAAAAA[a-zA-Z0-9%]+',
+            'twitch_oauth': r'oauth:[a-z0-9]{30}',
+            'instagram_access_token': r'IGQV[a-zA-Z0-9_-]+',
+
+            # Communication
             'twilio_api': r'SK[0-9a-fA-F]{32}',
+            'twilio_auth_token': r'[a-f0-9]{32}',
             'sendgrid_api': r'SG\.[0-9A-Za-z\-_]{22}\.[0-9A-Za-z\-_]{43}',
+            'mailchimp_api': r'[a-f0-9]{32}-us\d{1,2}',
+            'mailgun_api': r'key-[0-9a-zA-Z]{32}',
+
+            # Package Managers
+            'npm_token': r'npm_[a-zA-Z0-9]{36}',
+            'pypi_token': r'pypi-[a-zA-Z0-9_-]{50,}',
+            'rubygems_token': r'rubygems_[a-f0-9]{48}',
+
+            # Other Services
+            'heroku_api': r'[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}',
             'jwt_token': r'eyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+',
+            'basic_auth': r'Basic [A-Za-z0-9+/=]{20,}',
+            'bearer_token': r'Bearer [A-Za-z0-9_-]{20,}',
+            'algolia_api': r'[a-f0-9]{32}',
+            'firebase_api': r'AAAA[a-zA-Z0-9_-]{7}:[a-zA-Z0-9_-]{140}',
         }
 
         # AWS Secret Key - more specific pattern (must be preceded by context)
@@ -301,6 +360,66 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
                 'severity': 'LOW'
             })
 
+        # Password hash patterns
+        password_hash_patterns = {
+            'bcrypt_hash': r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}',
+            'md5_crypt_hash': r'\$1\$[./A-Za-z0-9]{8}\$[./A-Za-z0-9]{22}',
+            'sha256_crypt_hash': r'\$5\$[./A-Za-z0-9]{16}\$[./A-Za-z0-9]{43}',
+            'sha512_crypt_hash': r'\$6\$[./A-Za-z0-9]{16}\$[./A-Za-z0-9]{86}',
+            'mysql_hash': r'\*[A-F0-9]{40}',
+            'ntlm_hash': r'\b[A-Fa-f0-9]{32}:[A-Fa-f0-9]{32}\b',
+            'argon2_hash': r'\$argon2(i|d|id)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+',
+            'scrypt_hash': r'\$scrypt\$[A-Za-z0-9+/=]+',
+            'phpass_hash': r'\$P\$[./A-Za-z0-9]{31}',
+            'django_pbkdf2': r'pbkdf2_sha256\$\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/=]+',
+            'laravel_hash': r'\$2y\$\d{1,2}\$[./A-Za-z0-9]{53}',
+        }
+
+        for hash_type, pattern in password_hash_patterns.items():
+            matches = re.findall(pattern, content)
+            if matches:
+                # Deduplicate matches
+                unique_matches = list(set(matches))
+                for match in unique_matches[:10]:  # Limit to first 10 unique hashes
+                    findings.append({
+                        'type': hash_type,
+                        'value': match if len(match) <= 60 else match[:60] + '...',
+                        'severity': 'HIGH'
+                    })
+
+        # Standalone hash patterns (MD5, SHA1, SHA256, SHA512) - only report if multiple found in password context
+        standalone_hash_context = r'(?i)(password|passwd|hash|secret|credential|auth)[^a-zA-Z0-9]*[:=][^a-zA-Z0-9]*'
+
+        # MD5 hashes (32 hex chars) - look for context
+        md5_pattern = standalone_hash_context + r'([a-f0-9]{32})\b'
+        md5_matches = re.findall(md5_pattern, content, re.IGNORECASE)
+        for match in md5_matches[:5]:
+            findings.append({
+                'type': 'md5_hash',
+                'value': match[1] if isinstance(match, tuple) else match,
+                'severity': 'HIGH'
+            })
+
+        # SHA1 hashes (40 hex chars) - look for context
+        sha1_pattern = standalone_hash_context + r'([a-f0-9]{40})\b'
+        sha1_matches = re.findall(sha1_pattern, content, re.IGNORECASE)
+        for match in sha1_matches[:5]:
+            findings.append({
+                'type': 'sha1_hash',
+                'value': match[1] if isinstance(match, tuple) else match,
+                'severity': 'HIGH'
+            })
+
+        # SHA256 hashes (64 hex chars) - look for context
+        sha256_pattern = standalone_hash_context + r'([a-f0-9]{64})\b'
+        sha256_matches = re.findall(sha256_pattern, content, re.IGNORECASE)
+        for match in sha256_matches[:5]:
+            findings.append({
+                'type': 'sha256_hash',
+                'value': match[1] if isinstance(match, tuple) else match,
+                'severity': 'HIGH'
+            })
+
         if findings:
             return {
                 'filename': filename,
@@ -313,6 +432,91 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
 
     except Exception as e:
         return None
+
+
+# API key types that can be tested
+TESTABLE_API_KEY_TYPES = {
+    'openai_api_key': 'openai',
+    'openai_project_key': 'openai',
+    'anthropic_api_key': 'anthropic',
+    'stripe_secret_key': 'stripe',
+    'stripe_test_key': 'stripe',
+    'stripe_live_key': 'stripe',
+    'github_token': 'github',
+    'github_oauth': 'github',
+    'huggingface_token': 'huggingface',
+    'sendgrid_api': 'sendgrid',
+}
+
+
+def auto_ingest_api_keys(secrets: Dict[str, Any], source_url: str):
+    """Automatically ingest found API keys, test them, and delete invalid ones"""
+    if not secrets or not secrets.get('findings'):
+        return
+
+    for secret in secrets['findings']:
+        secret_type = secret.get('type', '')
+        secret_value = secret.get('value', '')
+
+        # Skip if not a testable API key type
+        if secret_type not in TESTABLE_API_KEY_TYPES:
+            continue
+
+        # Skip truncated values (contain '...')
+        if '...' in secret_value:
+            continue
+
+        # Skip if value is too short (likely truncated or invalid)
+        if len(secret_value) < 20:
+            continue
+
+        key_type = TESTABLE_API_KEY_TYPES[secret_type]
+        print(f"[API KEY] Found {key_type} key, testing validity...")
+
+        # Save to database first
+        saved = db.save_api_key(
+            key_type=key_type,
+            key_value=secret_value,
+            key_name=f"Auto-discovered {key_type}",
+            source='scanner',
+            found_at=source_url,
+            notes=f"Automatically found during scan of {source_url}"
+        )
+
+        if not saved:
+            print(f"[API KEY] Failed to save {key_type} key (may already exist)")
+            continue
+
+        # Get the key ID for testing
+        keys = db.get_api_keys(key_type=key_type)
+        key_id = None
+        for k in keys:
+            if k.get('key_value') == secret_value:
+                key_id = k.get('id')
+                break
+
+        if not key_id:
+            continue
+
+        # Test the key
+        try:
+            test_result = api_key_tester.test_key(key_type, secret_value)
+
+            if test_result.get('valid') is True:
+                # Key is valid - update test result
+                db.update_api_key_test_result(key_id, True, test_result)
+                print(f"[API KEY] {key_type} key is VALID!")
+            elif test_result.get('valid') is False:
+                # Key is invalid - delete it
+                db.delete_api_key(key_id)
+                print(f"[API KEY] {key_type} key is INVALID, deleted from database")
+            else:
+                # Couldn't determine validity - keep but mark as untested
+                db.update_api_key_test_result(key_id, None, test_result)
+                print(f"[API KEY] {key_type} key validity unknown: {test_result.get('error')}")
+        except Exception as e:
+            print(f"[API KEY] Error testing {key_type} key: {e}")
+
 
 def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str, Any]]:
     """Test default credentials on login forms with STRICT validation to prevent false positives"""
@@ -607,6 +811,9 @@ class DirectoryCrawler:
                             for secret in secrets['findings']:
                                 print(f"                [{secret['severity']}] {secret['type']}: {secret['value'][:50]}...")
 
+                            # Auto-ingest API keys and test them
+                            auto_ingest_api_keys(secrets, file_info['url'])
+
                     local_findings.append(finding)
                     self.findings.append(finding)
 
@@ -661,7 +868,7 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
     if not DISCORD_WEBHOOK_URL:
         print("[INFO] Discord webhook not configured")
         return
-    
+
     embed = {
         "title": "ALERT: Open Directory with Sensitive Files Found!",
         "description": f"**URL:** {url}\n**Files Found:** {len(findings)}",
@@ -669,7 +876,7 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
         "timestamp": datetime.utcnow().isoformat(),
         "fields": []
     }
-    
+
     if vulnerabilities:
         vuln_text = "\n".join([f"**[{v['severity']}]** {v['cve']}: {v['description']}" for v in vulnerabilities])
         embed["fields"].append({
@@ -677,27 +884,69 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
             "value": vuln_text,
             "inline": False
         })
-    
+
+    # Collect API keys/secrets from findings
+    all_secrets = []
+    for finding in findings:
+        if finding.get('has_secrets') and finding.get('secrets'):
+            secrets_data = finding.get('secrets', {})
+            if isinstance(secrets_data, dict) and secrets_data.get('findings'):
+                for secret in secrets_data['findings']:
+                    all_secrets.append({
+                        'type': secret.get('type', 'unknown'),
+                        'value': secret.get('value', '')[:40] + '...' if len(secret.get('value', '')) > 40 else secret.get('value', ''),
+                        'severity': secret.get('severity', 'HIGH'),
+                        'file': finding.get('filename', 'unknown')
+                    })
+
+    # Add API keys/secrets field if any found
+    if all_secrets:
+        # Group by severity
+        critical_secrets = [s for s in all_secrets if s['severity'] == 'CRITICAL']
+        high_secrets = [s for s in all_secrets if s['severity'] == 'HIGH']
+
+        secrets_text = ""
+        if critical_secrets:
+            secrets_text += "**CRITICAL:**\n"
+            for s in critical_secrets[:5]:
+                secrets_text += f"* `{s['type']}`: `{s['value']}` (in {s['file']})\n"
+            if len(critical_secrets) > 5:
+                secrets_text += f"... and {len(critical_secrets) - 5} more critical\n"
+
+        if high_secrets:
+            secrets_text += "\n**HIGH:**\n"
+            for s in high_secrets[:5]:
+                secrets_text += f"* `{s['type']}`: `{s['value']}` (in {s['file']})\n"
+            if len(high_secrets) > 5:
+                secrets_text += f"... and {len(high_secrets) - 5} more high severity\n"
+
+        if secrets_text:
+            embed["fields"].append({
+                "name": f"API KEYS & SECRETS FOUND ({len(all_secrets)})",
+                "value": secrets_text[:1024],  # Discord field limit
+                "inline": False
+            })
+
     by_category = {}
     for finding in findings[:20]:
         cat = finding['category']
         if cat not in by_category:
             by_category[cat] = []
         by_category[cat].append(finding)
-    
+
     for category, items in by_category.items():
         field_value = "\n".join([f"* [{f['filename']}]({f['url']})" for f in items[:5]])
         if len(items) > 5:
             field_value += f"\n... and {len(items) - 5} more"
-        
+
         embed["fields"].append({
             "name": f">> {category.upper()} ({len(items)})",
             "value": field_value,
             "inline": False
         })
-    
+
     payload = {"username": "Deep Web Scanner", "embeds": [embed]}
-    
+
     try:
         response = requests.post(DISCORD_WEBHOOK_URL, json=payload)
         response.raise_for_status()

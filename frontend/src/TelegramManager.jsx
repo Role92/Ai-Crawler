@@ -214,6 +214,11 @@ const TelegramManager = () => {
                             💬 {token.capabilities.chat_count} chats
                           </span>
                         )}
+                        {token.capabilities.has_webhook && (
+                          <span className="text-xs px-2 py-1 bg-blue-900/30 text-blue-300 rounded">
+                            🔗 Webhook
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
@@ -248,6 +253,22 @@ const TelegramManager = () => {
                   </button>
                 </div>
 
+                {/* Webhook Info */}
+                {selectedToken.capabilities && selectedToken.capabilities.has_webhook && (
+                  <div className="mb-6 p-4 bg-blue-900/30 border border-blue-500/50 rounded">
+                    <h3 className="font-semibold text-white mb-3">🔗 Webhook Active</h3>
+                    <div className="text-sm">
+                      <div className="text-blue-300 mb-1">Webhook URL:</div>
+                      <div className="font-mono text-xs text-white bg-slate-900/50 p-2 rounded break-all">
+                        {selectedToken.capabilities.webhook_url}
+                      </div>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Note: When a webhook is set, getUpdates won't return new messages. Messages are sent directly to the webhook URL.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Capabilities Details */}
                 {selectedToken.capabilities && (
                   <div className="mb-6 p-4 bg-slate-900/50 rounded">
@@ -261,6 +282,12 @@ const TelegramManager = () => {
                       </div>
                       <div className={selectedToken.capabilities.can_get_updates ? 'text-green-300' : 'text-slate-500'}>
                         {selectedToken.capabilities.can_get_updates ? '✓' : '✗'} Get Updates
+                      </div>
+                      <div className={selectedToken.capabilities.can_set_webhook ? 'text-green-300' : 'text-slate-500'}>
+                        {selectedToken.capabilities.can_set_webhook ? '✓' : '✗'} Set Webhook
+                      </div>
+                      <div className={selectedToken.capabilities.has_webhook ? 'text-blue-300' : 'text-slate-500'}>
+                        {selectedToken.capabilities.has_webhook ? '✓ Webhook Active' : '✗ No Webhook'}
                       </div>
                       <div className={selectedToken.capabilities.has_active_chats ? 'text-green-300' : 'text-slate-500'}>
                         {selectedToken.capabilities.has_active_chats ? '✓' : '✗'} Active Chats ({selectedToken.capabilities.chat_count || 0})

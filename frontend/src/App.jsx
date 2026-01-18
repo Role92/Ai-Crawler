@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import TelegramManager from './TelegramManager';
 import DatabaseQuery from './DatabaseQuery';
 import SMBScanner from './SMBScanner';
+import APIKeyManager from './APIKeyManager';
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -19,7 +20,7 @@ const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
 const DeepWebScanner = () => {
-  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', or 'smb'
+  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', or 'apikeys'
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -34,8 +35,8 @@ const DeepWebScanner = () => {
     ipRange: '',
     useFile: true,
     inputFile: '/app/input/ip_ranges.txt',
-    ports: '80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070, 8081, 81, 8181, 5001, 8880, 9080, 9090, 4433',
-    threads: 1200,
+    ports: '80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070, 8081, 8181, 5001, 8880, 9080, 9090, 4433, 8082, 8083, 8084, 8085, 8086, 8087, 8088, 8089, 8090, 8091, 3001, 3030, 4000, 4200, 4443, 5050, 5500, 6000, 6080, 9443',
+    threads: 1400,
     testCredentials: false
   });
   const [filterText, setFilterText] = useState('');
@@ -279,6 +280,8 @@ const DeepWebScanner = () => {
         return <DatabaseQuery />;
       case 'smb':
         return <SMBScanner />;
+      case 'apikeys':
+        return <APIKeyManager />;
       default:
         return renderScannerView();
     }
@@ -825,6 +828,16 @@ const DeepWebScanner = () => {
             }`}
           >
             💾 Database Query
+          </button>
+          <button
+            onClick={() => setCurrentView('apikeys')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'apikeys'
+                ? 'bg-purple-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            🔑 API Keys
           </button>
         </div>
 

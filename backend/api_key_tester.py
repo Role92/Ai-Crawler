@@ -1,0 +1,386 @@
+import requests
+from typing import Dict, Any, Optional
+
+
+class APIKeyTester:
+    """Test various API keys for validity"""
+
+    @staticmethod
+    def test_openai_key(api_key: str) -> Dict[str, Any]:
+        """Test OpenAI API key validity"""
+        try:
+            headers = {
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json'
+            }
+
+            # Use the models endpoint which is lightweight
+            response = requests.get(
+                'https://api.openai.com/v1/models',
+                headers=headers,
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                models = data.get('data', [])
+                model_names = [m.get('id') for m in models[:10]]
+
+                return {
+                    'valid': True,
+                    'info': {
+                        'models_available': len(models),
+                        'sample_models': model_names,
+                        'organization': response.headers.get('openai-organization', 'Unknown')
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid API key'
+                }
+            elif response.status_code == 429:
+                return {
+                    'valid': True,  # Key is valid but rate limited
+                    'info': {'rate_limited': True},
+                    'error': 'Rate limited - key appears valid'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}: {response.text[:200]}'
+                }
+
+        except requests.exceptions.Timeout:
+            return {
+                'valid': None,
+                'info': None,
+                'error': 'Request timed out'
+            }
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @staticmethod
+    def test_anthropic_key(api_key: str) -> Dict[str, Any]:
+        """Test Anthropic API key validity"""
+        try:
+            headers = {
+                'x-api-key': api_key,
+                'Content-Type': 'application/json',
+                'anthropic-version': '2023-06-01'
+            }
+
+            # Try a minimal message request
+            response = requests.post(
+                'https://api.anthropic.com/v1/messages',
+                headers=headers,
+                json={
+                    'model': 'claude-3-haiku-20240307',
+                    'max_tokens': 1,
+                    'messages': [{'role': 'user', 'content': 'hi'}]
+                },
+                timeout=15
+            )
+
+            if response.status_code == 200:
+                return {
+                    'valid': True,
+                    'info': {
+                        'status': 'API key is valid',
+                        'model_tested': 'claude-3-haiku-20240307'
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid API key'
+                }
+            elif response.status_code == 429:
+                return {
+                    'valid': True,
+                    'info': {'rate_limited': True},
+                    'error': 'Rate limited - key appears valid'
+                }
+            else:
+                error_msg = response.json().get('error', {}).get('message', response.text[:200])
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}: {error_msg}'
+                }
+
+        except requests.exceptions.Timeout:
+            return {
+                'valid': None,
+                'info': None,
+                'error': 'Request timed out'
+            }
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @staticmethod
+    def test_stripe_key(api_key: str) -> Dict[str, Any]:
+        """Test Stripe API key validity"""
+        try:
+            # Determine key type
+            is_live = api_key.startswith('sk_live_') or api_key.startswith('rk_live_')
+            is_test = api_key.startswith('sk_test_') or api_key.startswith('rk_test_')
+            is_publishable = api_key.startswith('pk_')
+
+            if is_publishable:
+                return {
+                    'valid': None,
+                    'info': {'key_type': 'publishable'},
+                    'error': 'Publishable keys cannot be validated server-side'
+                }
+
+            # Use the balance endpoint to validate
+            response = requests.get(
+                'https://api.stripe.com/v1/balance',
+                auth=(api_key, ''),
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                available = data.get('available', [])
+                pending = data.get('pending', [])
+
+                return {
+                    'valid': True,
+                    'info': {
+                        'key_type': 'live' if is_live else 'test',
+                        'livemode': data.get('livemode', False),
+                        'available_balance': available,
+                        'pending_balance': pending
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid API key'
+                }
+            else:
+                error = response.json().get('error', {})
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f"{error.get('type', 'Unknown')}: {error.get('message', response.text[:200])}"
+                }
+
+        except requests.exceptions.Timeout:
+            return {
+                'valid': None,
+                'info': None,
+                'error': 'Request timed out'
+            }
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @staticmethod
+    def test_github_token(token: str) -> Dict[str, Any]:
+        """Test GitHub token validity"""
+        try:
+            headers = {
+                'Authorization': f'Bearer {token}',
+                'Accept': 'application/vnd.github.v3+json'
+            }
+
+            response = requests.get(
+                'https://api.github.com/user',
+                headers=headers,
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    'valid': True,
+                    'info': {
+                        'username': data.get('login'),
+                        'name': data.get('name'),
+                        'email': data.get('email'),
+                        'public_repos': data.get('public_repos'),
+                        'scopes': response.headers.get('x-oauth-scopes', '').split(', ')
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid token'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}'
+                }
+
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @staticmethod
+    def test_huggingface_token(token: str) -> Dict[str, Any]:
+        """Test HuggingFace token validity"""
+        try:
+            headers = {
+                'Authorization': f'Bearer {token}'
+            }
+
+            response = requests.get(
+                'https://huggingface.co/api/whoami-v2',
+                headers=headers,
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    'valid': True,
+                    'info': {
+                        'username': data.get('name'),
+                        'email': data.get('email'),
+                        'type': data.get('type'),
+                        'organizations': [org.get('name') for org in data.get('orgs', [])]
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid token'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}'
+                }
+
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @staticmethod
+    def test_sendgrid_key(api_key: str) -> Dict[str, Any]:
+        """Test SendGrid API key validity"""
+        try:
+            headers = {
+                'Authorization': f'Bearer {api_key}'
+            }
+
+            response = requests.get(
+                'https://api.sendgrid.com/v3/user/profile',
+                headers=headers,
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    'valid': True,
+                    'info': {
+                        'email': data.get('email'),
+                        'username': data.get('username'),
+                        'first_name': data.get('first_name'),
+                        'last_name': data.get('last_name')
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid API key'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}'
+                }
+
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @classmethod
+    def test_key(cls, key_type: str, api_key: str) -> Dict[str, Any]:
+        """Test an API key based on its type"""
+        testers = {
+            'openai': cls.test_openai_key,
+            'openai_api_key': cls.test_openai_key,
+            'openai_project_key': cls.test_openai_key,
+            'anthropic': cls.test_anthropic_key,
+            'anthropic_api_key': cls.test_anthropic_key,
+            'stripe': cls.test_stripe_key,
+            'stripe_secret_key': cls.test_stripe_key,
+            'stripe_test_key': cls.test_stripe_key,
+            'stripe_live_key': cls.test_stripe_key,
+            'github': cls.test_github_token,
+            'github_token': cls.test_github_token,
+            'github_oauth': cls.test_github_token,
+            'huggingface': cls.test_huggingface_token,
+            'huggingface_token': cls.test_huggingface_token,
+            'sendgrid': cls.test_sendgrid_key,
+            'sendgrid_api': cls.test_sendgrid_key,
+        }
+
+        tester = testers.get(key_type.lower())
+
+        if not tester:
+            return {
+                'valid': None,
+                'info': None,
+                'error': f'No tester available for key type: {key_type}'
+            }
+
+        return tester(api_key)
+
+    @classmethod
+    def get_supported_types(cls) -> list:
+        """Get list of supported key types for testing"""
+        return [
+            'openai',
+            'anthropic',
+            'stripe',
+            'github',
+            'huggingface',
+            'sendgrid'
+        ]
+
+
+# Global instance
+api_key_tester = APIKeyTester()

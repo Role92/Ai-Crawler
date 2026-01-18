@@ -115,6 +115,24 @@ class DatabaseManager:
                 )
             ''')
 
+            # API Keys table for storing found/tested API keys
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS api_keys (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    key_type TEXT NOT NULL,
+                    key_value TEXT NOT NULL,
+                    key_name TEXT,
+                    is_valid BOOLEAN DEFAULT NULL,
+                    test_result TEXT,
+                    source TEXT,
+                    found_at TEXT,
+                    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_tested TIMESTAMP,
+                    notes TEXT,
+                    UNIQUE(key_type, key_value)
+                )
+            ''')
+
             conn.commit()
         finally:
             conn.close()
@@ -490,6 +508,190 @@ class DatabaseManager:
         finally:
             if conn:
                 conn.close()
+
+    # API Keys Management Methods
+
+    def save_api_key(self, key_type: str, key_value: str, key_name: str = None,
+                     source: str = None, found_at: str = None, notes: str = None) -> bool:
+        """Save an API key to the database"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute('''
+                INSERT OR REPLACE INTO api_keys
+                (key_type, key_value, key_name, source, found_at, notes)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', (key_type, key_value, key_name, source, found_at, notes))
+
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to save API key: {e}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_api_keys(self, key_type: str = None, is_valid: bool = None) -> List[Dict[str, Any]]:
+        """Get API keys from database with optional filters"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            query = "SELECT * FROM api_keys"
+            params = []
+            conditions = []
+
+            if key_type:
+                conditions.append("key_type = ?")
+                params.append(key_type)
+
+            if is_valid is not None:
+                conditions.append("is_valid = ?")
+                params.append(1 if is_valid else 0)
+
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
+
+            query += " ORDER BY added_at DESC"
+
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+
+            keys = []
+            for row in rows:
+                key_data = dict(row)
+                if key_data['test_result']:
+                    key_data['test_result'] = json.loads(key_data['test_result'])
+                keys.append(key_data)
+
+            return keys
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get API keys: {e}")
+            return []
+        finally:
+            if conn:
+                conn.close()
+
+    def get_api_key_by_id(self, key_id: int) -> Optional[Dict[str, Any]]:
+        """Get a specific API key by ID"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,))
+            row = cursor.fetchone()
+
+            if row:
+                key_data = dict(row)
+                if key_data['test_result']:
+                    key_data['test_result'] = json.loads(key_data['test_result'])
+                return key_data
+            return None
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get API key: {e}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
+    def update_api_key_test_result(self, key_id: int, is_valid: bool, test_result: Dict[str, Any]) -> bool:
+        """Update the test result for an API key"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute('''
+                UPDATE api_keys
+                SET is_valid = ?, test_result = ?, last_tested = CURRENT_TIMESTAMP
+                WHERE id = ?
+            ''', (1 if is_valid else 0, json.dumps(test_result), key_id))
+
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to update API key test result: {e}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def delete_api_key(self, key_id: int) -> bool:
+        """Delete an API key from the database"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            cursor.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to delete API key: {e}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def get_api_keys_summary(self) -> Dict[str, Any]:
+        """Get summary statistics for API keys"""
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+
+            # Count by type
+            cursor.execute('''
+                SELECT key_type, COUNT(*) as count,
+                       SUM(CASE WHEN is_valid = 1 THEN 1 ELSE 0 END) as valid_count,
+                       SUM(CASE WHEN is_valid = 0 THEN 1 ELSE 0 END) as invalid_count,
+                       SUM(CASE WHEN is_valid IS NULL THEN 1 ELSE 0 END) as untested_count
+                FROM api_keys
+                GROUP BY key_type
+                ORDER BY count DESC
+            ''')
+
+            by_type = {}
+            for row in cursor.fetchall():
+                by_type[row[0]] = {
+                    'total': row[1],
+                    'valid': row[2],
+                    'invalid': row[3],
+                    'untested': row[4]
+                }
+
+            # Total counts
+            cursor.execute("SELECT COUNT(*) FROM api_keys")
+            total = cursor.fetchone()[0]
+
+            cursor.execute("SELECT COUNT(*) FROM api_keys WHERE is_valid = 1")
+            valid = cursor.fetchone()[0]
+
+            cursor.execute("SELECT COUNT(*) FROM api_keys WHERE is_valid = 0")
+            invalid = cursor.fetchone()[0]
+
+            cursor.execute("SELECT COUNT(*) FROM api_keys WHERE is_valid IS NULL")
+            untested = cursor.fetchone()[0]
+
+            return {
+                'total': total,
+                'valid': valid,
+                'invalid': invalid,
+                'untested': untested,
+                'by_type': by_type
+            }
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get API keys summary: {e}")
+            return {'total': 0, 'valid': 0, 'invalid': 0, 'untested': 0, 'by_type': {}}
+        finally:
+            if conn:
+                conn.close()
+
 
 # Global database instance
 db = DatabaseManager()
