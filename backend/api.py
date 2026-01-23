@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 import asyncio
 import json
-from scanner import DeepWebScanner
+from scanner import DeepWebScanner, AsyncDeepWebScanner
 from database import db
 from telegram_manager import telegram_manager
 from smb_scanner import SMBScanner
@@ -28,6 +28,7 @@ class ScanConfig(BaseModel):
     ports: List[int] = [80, 443, 8080, 8081, 3000, 3128, 5000, 8443, 4434]
     threads: int = 50
     test_credentials: bool = False
+    async_mode: bool = True  # Use async scanner by default (5-10x faster)
 
 active_scanner = None
 active_smb_scanner = None
@@ -39,6 +40,8 @@ watchdog_enabled = False
 watchdog_thread = None
 last_ip_tracked = None
 last_ip_timestamp = None
+last_total_scanned = 0
+last_activity_timestamp = None
 scan_config_backup = None
 
 @app.websocket("/ws")
@@ -58,89 +61,142 @@ async def send_update(message: dict):
         except:
             pass
 
+def send_update_sync(message: dict):
+    """Synchronous wrapper to send updates from non-async contexts"""
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # Schedule the coroutine to run in the existing event loop
+            asyncio.ensure_future(send_update(message))
+        else:
+            loop.run_until_complete(send_update(message))
+    except RuntimeError:
+        # No event loop running, create a new one
+        try:
+            asyncio.run(send_update(message))
+        except RuntimeError:
+            # If we still can't run it, just skip this update
+            pass
+
 def watchdog_monitor():
     """Monitor scanner for stuck state and restart if necessary"""
     global active_scanner, last_ip_tracked, last_ip_timestamp, watchdog_enabled, scan_config_backup
+    global last_total_scanned, last_activity_timestamp
 
     print("[WATCHDOG] Started monitoring scanner")
-    stuck_timeout = timedelta(minutes=30)
+    ip_stuck_timeout = timedelta(minutes=15)  # Max time on single IP
+    activity_stuck_timeout = timedelta(minutes=10)  # Max time without any scan progress
 
     while watchdog_enabled:
         try:
-            time.sleep(60)  # Check every minute
+            time.sleep(30)  # Check every 30 seconds for faster response
 
             if not active_scanner or not active_scanner.running:
                 print("[WATCHDOG] Scanner not running, monitoring paused")
                 continue
 
             current_ip = active_scanner.stats.get('current_ip')
+            current_total = active_scanner.stats.get('total_scanned', 0)
+
+            # Check if scan count is progressing (activity check)
+            if current_total != last_total_scanned:
+                last_total_scanned = current_total
+                last_activity_timestamp = datetime.now()
+            else:
+                # No progress, check how long
+                if last_activity_timestamp is None:
+                    last_activity_timestamp = datetime.now()
+                else:
+                    time_inactive = datetime.now() - last_activity_timestamp
+                    if time_inactive > activity_stuck_timeout:
+                        print(f"[WATCHDOG] Scanner inactive for {time_inactive} (no scan progress)")
+                        print(f"[WATCHDOG] Current IP: {current_ip}, Total scanned: {current_total}")
+                        _restart_scanner()
+                        continue
 
             if not current_ip:
                 continue
 
             # Check if IP changed
             if current_ip != last_ip_tracked:
-                print(f"[WATCHDOG] IP changed: {last_ip_tracked} -> {current_ip}")
                 last_ip_tracked = current_ip
                 last_ip_timestamp = datetime.now()
             else:
                 # Same IP, check how long
+                if last_ip_timestamp is None:
+                    last_ip_timestamp = datetime.now()
+                    continue
                 time_stuck = datetime.now() - last_ip_timestamp
 
-                if time_stuck > stuck_timeout:
-                    print(f"[WATCHDOG] ⚠️ Scanner stuck on {current_ip} for {time_stuck}")
-                    print(f"[WATCHDOG] Restarting scanner...")
-
-                    # Stop current scanner
-                    active_scanner.stop()
-                    time.sleep(5)
-
-                    # Restart with same config
-                    if scan_config_backup:
-                        print(f"[WATCHDOG] Restarting scan with config: {scan_config_backup}")
-
-                        active_scanner = DeepWebScanner(
-                            ports=scan_config_backup['ports'],
-                            callback=scanner_callback,
-                            test_credentials=scan_config_backup.get('test_credentials', False)
-                        )
-                        active_scanner.running = True
-
-                        def run_scan():
-                            if scan_config_backup.get('input_file'):
-                                active_scanner.scan_from_file(
-                                    scan_config_backup['input_file'],
-                                    max_workers=scan_config_backup['threads']
-                                )
-                            elif scan_config_backup.get('ip_range'):
-                                active_scanner.scan_ip_range(
-                                    scan_config_backup['ip_range'],
-                                    max_workers=scan_config_backup['threads']
-                                )
-
-                        thread = threading.Thread(target=run_scan, daemon=True)
-                        thread.start()
-
-                        # Reset tracking
-                        last_ip_tracked = None
-                        last_ip_timestamp = datetime.now()
-
-                        print("[WATCHDOG] Scanner restarted successfully")
-                    else:
-                        print("[WATCHDOG] No config backup available, cannot restart")
-                else:
-                    minutes_stuck = int(time_stuck.total_seconds() / 60)
-                    if minutes_stuck > 0 and minutes_stuck % 5 == 0:  # Log every 5 minutes
-                        print(f"[WATCHDOG] Scanner on {current_ip} for {minutes_stuck} minutes")
+                if time_stuck > ip_stuck_timeout:
+                    print(f"[WATCHDOG] Scanner stuck on {current_ip} for {time_stuck}")
+                    _restart_scanner()
 
         except Exception as e:
             print(f"[WATCHDOG] Error: {e}")
 
     print("[WATCHDOG] Stopped monitoring")
 
+
+def _restart_scanner():
+    """Helper function to restart the scanner"""
+    global active_scanner, last_ip_tracked, last_ip_timestamp, last_total_scanned, last_activity_timestamp
+
+    print("[WATCHDOG] Restarting scanner...")
+
+    # Stop current scanner
+    try:
+        active_scanner.stop()
+    except:
+        pass
+    time.sleep(5)
+
+    # Restart with same config
+    if scan_config_backup:
+        print(f"[WATCHDOG] Restarting scan with config: {scan_config_backup}")
+
+        # Use async or sync scanner based on config
+        if scan_config_backup.get('async_mode', True):
+            active_scanner = AsyncDeepWebScanner(
+                ports=scan_config_backup['ports'],
+                callback=scanner_callback,
+                test_credentials=scan_config_backup.get('test_credentials', False),
+                max_concurrent=scan_config_backup['threads']
+            )
+        else:
+            active_scanner = DeepWebScanner(
+                ports=scan_config_backup['ports'],
+                callback=scanner_callback,
+                test_credentials=scan_config_backup.get('test_credentials', False)
+            )
+        active_scanner.running = True
+
+        def run_scan():
+            if scan_config_backup.get('input_file'):
+                active_scanner.scan_from_file(
+                    scan_config_backup['input_file'],
+                    max_workers=scan_config_backup['threads']
+                )
+            elif scan_config_backup.get('ip_range'):
+                active_scanner.scan_ip_range(
+                    scan_config_backup['ip_range'],
+                    max_workers=scan_config_backup['threads']
+                )
+
+        thread = threading.Thread(target=run_scan, daemon=True)
+        thread.start()
+
+        # Reset tracking
+        last_ip_tracked = None
+        last_ip_timestamp = datetime.now()
+        last_total_scanned = 0
+        last_activity_timestamp = datetime.now()
+
+        print("[WATCHDOG] Scanner restarted successfully")
+
+
 def scanner_callback(data):
     global last_stats_update
-    import time
 
     # Throttle stats updates to max once per second
     if data['type'] == 'stats':
@@ -149,7 +205,7 @@ def scanner_callback(data):
             return  # Skip this update
         last_stats_update = current_time
 
-    asyncio.run(send_update(data))
+    send_update_sync(data)
 
 @app.post("/api/scan/start")
 async def start_scan(config: ScanConfig):
@@ -164,14 +220,26 @@ async def start_scan(config: ScanConfig):
         'input_file': config.input_file,
         'ports': config.ports,
         'threads': config.threads,
-        'test_credentials': config.test_credentials
+        'test_credentials': config.test_credentials,
+        'async_mode': config.async_mode
     }
 
-    active_scanner = DeepWebScanner(
-        ports=config.ports,
-        callback=scanner_callback,
-        test_credentials=config.test_credentials
-    )
+    # Use async scanner by default (5-10x faster)
+    if config.async_mode:
+        print("[SCAN] Using AsyncDeepWebScanner (high-performance mode)")
+        active_scanner = AsyncDeepWebScanner(
+            ports=config.ports,
+            callback=scanner_callback,
+            test_credentials=config.test_credentials,
+            max_concurrent=config.threads
+        )
+    else:
+        print("[SCAN] Using DeepWebScanner (synchronous mode)")
+        active_scanner = DeepWebScanner(
+            ports=config.ports,
+            callback=scanner_callback,
+            test_credentials=config.test_credentials
+        )
     active_scanner.running = True
 
     def run_scan():
@@ -184,14 +252,18 @@ async def start_scan(config: ScanConfig):
     thread.start()
 
     # Start watchdog if not already running
+    global watchdog_enabled, last_ip_timestamp, last_ip_tracked, last_total_scanned, last_activity_timestamp
     if not watchdog_enabled:
         watchdog_enabled = True
         last_ip_timestamp = datetime.now()
+        last_ip_tracked = None
+        last_total_scanned = 0
+        last_activity_timestamp = datetime.now()
         watchdog_thread = threading.Thread(target=watchdog_monitor, daemon=True)
         watchdog_thread.start()
         print("[WATCHDOG] Enabled for this scan")
 
-    return {"status": "started"}
+    return {"status": "started", "async_mode": config.async_mode}
 
 @app.post("/api/scan/stop")
 async def stop_scan():
@@ -501,6 +573,100 @@ async def get_api_keys_summary():
 async def get_supported_key_types():
     """Get list of key types that support testing"""
     return {"types": api_key_tester.get_supported_types()}
+
+# ============================================================================
+# Password Hash Management Endpoints
+# ============================================================================
+
+class PasswordHashInput(BaseModel):
+    hash_type: str
+    hash_value: str
+    username: Optional[str] = None
+    notes: Optional[str] = None
+
+class PasswordHashCrackInput(BaseModel):
+    plaintext: str
+
+@app.post("/api/hashes/add")
+async def add_password_hash(input: PasswordHashInput):
+    """Add a new password hash"""
+    hash_type = input.hash_type.strip().lower()
+    hash_value = input.hash_value.strip()
+
+    if not hash_type or not hash_value:
+        return {"success": False, "error": "Hash type and value are required"}
+
+    success = db.save_password_hash(
+        hash_type=hash_type,
+        hash_value=hash_value,
+        username=input.username,
+        source='manual',
+        notes=input.notes
+    )
+
+    if success:
+        return {"success": True, "message": "Password hash added successfully"}
+    return {"success": False, "error": "Hash already exists or failed to save"}
+
+@app.get("/api/hashes")
+async def get_password_hashes(
+    hash_type: Optional[str] = Query(None),
+    is_cracked: Optional[bool] = Query(None)
+):
+    """Get all password hashes with optional filters"""
+    hashes = db.get_password_hashes(hash_type=hash_type, is_cracked=is_cracked)
+
+    # Mask long hash values for display
+    for h in hashes:
+        if h.get('hash_value'):
+            value = h['hash_value']
+            if len(value) > 40:
+                h['hash_value_masked'] = value[:20] + '...' + value[-10:]
+            else:
+                h['hash_value_masked'] = value
+            h['hash_value_full'] = value
+
+    summary = db.get_password_hashes_summary()
+
+    return {
+        "hashes": hashes,
+        "summary": summary
+    }
+
+# NOTE: Static routes must come BEFORE dynamic {hash_id} routes
+@app.get("/api/hashes/summary")
+async def get_password_hashes_summary():
+    """Get summary statistics for password hashes"""
+    summary = db.get_password_hashes_summary()
+    return {"summary": summary}
+
+@app.get("/api/hashes/export")
+async def export_hashes(hash_type: Optional[str] = Query(None)):
+    """Export hashes in hashcat/john format"""
+    export_data = db.export_hashes_for_cracking(hash_type=hash_type)
+    return {"success": True, "data": export_data, "format": "user:hash or hash"}
+
+@app.get("/api/hashes/{hash_id}")
+async def get_password_hash(hash_id: int):
+    """Get a specific password hash by ID"""
+    hash_data = db.get_password_hash_by_id(hash_id)
+    if hash_data:
+        return {"success": True, "hash": hash_data}
+    return {"success": False, "error": "Hash not found"}
+
+@app.post("/api/hashes/{hash_id}/crack")
+async def mark_hash_cracked(hash_id: int, input: PasswordHashCrackInput):
+    """Mark a hash as cracked with its plaintext"""
+    success = db.update_password_hash_cracked(hash_id, input.plaintext)
+    if success:
+        return {"success": True, "message": "Hash marked as cracked"}
+    return {"success": False, "error": "Failed to update hash"}
+
+@app.delete("/api/hashes/{hash_id}")
+async def delete_password_hash(hash_id: int):
+    """Delete a password hash"""
+    success = db.delete_password_hash(hash_id)
+    return {"success": success}
 
 if __name__ == "__main__":
     import uvicorn

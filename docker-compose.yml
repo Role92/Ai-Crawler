@@ -1,11 +1,30 @@
 version: '3.8'
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: deepweb-scanner-db
+    environment:
+      - POSTGRES_DB=deepweb_scanner
+      - POSTGRES_USER=scanner
+      - POSTGRES_PASSWORD=scanner_secret_2024
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scanner -d deepweb_scanner"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   backend:
     build: ./backend
     container_name: deepweb-scanner-backend
     environment:
       - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL}
+      - DATABASE_URL=postgresql://scanner:scanner_secret_2024@postgres:5432/deepweb_scanner
     volumes:
       - ./results:/app/results
       - ./screenshots:/app/screenshots
@@ -13,6 +32,9 @@ services:
       - ./data:/app/data
     ports:
       - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   frontend:
@@ -23,3 +45,6 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+
+volumes:
+  postgres_data:

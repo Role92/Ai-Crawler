@@ -57,9 +57,10 @@ RUN playwright install chromium --with-deps || \
     libatspi2.0-0 \
     && rm -rf /var/lib/apt/lists/*)
 
-COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py ./
+COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py migrate_to_postgres.py ./
 RUN mkdir -p results screenshots input data
 
 EXPOSE 8000
 
-CMD ["python", "api.py"]
+# Run migration script first, then start the API
+CMD ["sh", "-c", "python migrate_to_postgres.py; python api.py"]

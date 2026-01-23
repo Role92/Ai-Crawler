@@ -3,6 +3,7 @@ import TelegramManager from './TelegramManager';
 import DatabaseQuery from './DatabaseQuery';
 import SMBScanner from './SMBScanner';
 import APIKeyManager from './APIKeyManager';
+import PasswordHashManager from './PasswordHashManager';
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -20,7 +21,7 @@ const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
 const DeepWebScanner = () => {
-  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', or 'apikeys'
+  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', 'apikeys', or 'hashes'
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -139,10 +140,34 @@ const DeepWebScanner = () => {
 
     connectWebSocket();
 
+    // Poll for status updates every 2 seconds as fallback (WebSocket may not always work)
+    const pollInterval = setInterval(async () => {
+      try {
+        const response = await fetch('http://localhost:8000/api/scan/status');
+        if (response.ok) {
+          const data = await response.json();
+          setScanning(data.running);
+          if (data.stats) {
+            setStats({
+              totalScanned: data.stats.total_scanned || 0,
+              webserversFound: data.stats.webservers_found || 0,
+              directoryListings: data.stats.directory_listings || 0,
+              interestingFindings: data.stats.interesting_findings || 0,
+              currentIpRange: data.stats.current_ip_range || null,
+              currentIp: data.stats.current_ip || null
+            });
+          }
+        }
+      } catch (error) {
+        // Silently ignore polling errors
+      }
+    }, 2000);
+
     return () => {
       if (ws.current) {
         ws.current.close();
       }
+      clearInterval(pollInterval);
     };
   }, []);
 
@@ -282,6 +307,8 @@ const DeepWebScanner = () => {
         return <SMBScanner />;
       case 'apikeys':
         return <APIKeyManager />;
+      case 'hashes':
+        return <PasswordHashManager />;
       default:
         return renderScannerView();
     }
@@ -838,6 +865,16 @@ const DeepWebScanner = () => {
             }`}
           >
             🔑 API Keys
+          </button>
+          <button
+            onClick={() => setCurrentView('hashes')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'hashes'
+                ? 'bg-purple-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            #️⃣ Hashes
           </button>
         </div>
 

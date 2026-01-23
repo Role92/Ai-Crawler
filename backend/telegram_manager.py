@@ -7,7 +7,8 @@ import json
 class TelegramTokenManager:
     """Manages Telegram bot tokens, validates them, and checks capabilities"""
 
-    TOKEN_PATTERN = r'^\d{8,10}:[A-Za-z0-9_-]{35}$'
+    # Token format: bot_id:secret where bot_id is 8-12 digits, secret is 35+ alphanumeric with _ and -
+    TOKEN_PATTERN = r'^\d{8,12}:[A-Za-z0-9_-]{35,}$'
 
     def __init__(self):
         self.base_url = "https://api.telegram.org/bot{token}/{method}"
