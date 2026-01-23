@@ -8,6 +8,7 @@
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![React](https://img.shields.io/badge/react-%2320232a.svg?style=for-the-badge&logo=react&logoColor=%2361DAFB)](https://reactjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 
 </div>
 
@@ -51,7 +52,8 @@
 
 ### Telegram Manager
 - **Bot Token Management** - Store and manage Telegram bot tokens
-- **Message Fetching** - Retrieve messages from bot conversations
+- **Message Fetching** - Retrieve messages from bot conversations with message counts
+- **Media Download** - Download photos, videos, documents, and audio from messages
 - **Webhook Display** - Shows active webhook URLs if configured
 - **Capability Detection** - Tests read/send/webhook permissions
 
@@ -106,7 +108,7 @@ echo "API Docs: http://localhost:8000/docs"
 ## Requirements
 
 - **Docker** and **Docker Compose** (recommended)
-- OR **Python 3.11+** and **Node.js 18+** (manual install)
+- OR **Python 3.11+**, **Node.js 18+**, and **PostgreSQL 16+** (manual install)
 - At least **2GB RAM**
 - **Storage** for database and results
 
@@ -226,7 +228,7 @@ curl -X DELETE http://localhost:8000/api/apikeys/1
 ```
 ### Telegram
 ```bash
-# List tokens
+# List tokens (includes message counts)
 curl http://localhost:8000/api/telegram/tokens
 
 # Add token
@@ -236,6 +238,9 @@ curl -X POST http://localhost:8000/api/telegram/tokens/add \
 
 # Fetch messages
 curl -X POST http://localhost:8000/api/telegram/tokens/1/fetch
+
+# Download media from a message
+curl -X POST http://localhost:8000/api/telegram/messages/1/download
 ```
 
 ---
@@ -247,27 +252,28 @@ deepweb-scanner/
 ├── backend/
 │   ├── scanner.py           # Core scanning logic + secret detection
 │   ├── api.py               # FastAPI REST API
-│   ├── database.py          # SQLite persistence
+│   ├── database.py          # PostgreSQL persistence with connection pooling
 │   ├── api_key_tester.py    # API key validation
-│   ├── telegram_manager.py  # Telegram bot management
+│   ├── telegram_manager.py  # Telegram bot management + media download
 │   ├── smb_scanner.py       # SMB share scanning
+│   ├── migrate_to_postgres.py # Database migration script
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── App.jsx          # Main React app + Scanner
 │   │   ├── APIKeyManager.jsx # API key management UI
-│   │   ├── TelegramManager.jsx
+│   │   ├── TelegramManager.jsx # Telegram messages + media download
 │   │   ├── DatabaseQuery.jsx
 │   │   └── SMBScanner.jsx
 │   ├── Dockerfile
 │   └── package.json
 ├── input/
 │   └── ip_ranges.txt        # Target IP ranges
-├── data/
-│   └── scanner.db           # SQLite database (auto-created)
 ├── results/                 # JSON scan results
 ├── screenshots/             # Automated screenshots
+├── media/
+│   └── telegram/            # Downloaded Telegram media files
 ├── docker-compose.yml
 └── README.md
 ```
@@ -278,6 +284,17 @@ deepweb-scanner/
 
 ### Manual Installation
 
+**PostgreSQL:**
+```bash
+# Install and start PostgreSQL
+sudo apt install postgresql postgresql-contrib
+sudo systemctl start postgresql
+
+# Create database and user
+sudo -u postgres psql -c "CREATE USER scanner WITH PASSWORD 'scanner_secret_2024';"
+sudo -u postgres psql -c "CREATE DATABASE deepweb_scanner OWNER scanner;"
+```
+
 **Backend:**
 ```bash
 cd backend
@@ -285,7 +302,9 @@ pip install -r requirements.txt
 playwright install chromium
 playwright install-deps chromium
 
+export DATABASE_URL="postgresql://scanner:scanner_secret_2024@localhost:5432/deepweb_scanner"
 export DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/YOUR_WEBHOOK"
+python migrate_to_postgres.py  # Initialize database schema
 python api.py
 ```
 
@@ -304,6 +323,9 @@ docker logs -f deepweb-scanner-backend
 
 # Frontend logs
 docker logs -f deepweb-scanner-frontend
+
+# Database logs
+docker logs -f deepweb-scanner-db
 ```
 
 ---

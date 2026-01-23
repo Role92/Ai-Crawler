@@ -30,6 +30,7 @@ services:
       - ./screenshots:/app/screenshots
       - ./input:/app/input
       - ./data:/app/data
+      - ./media:/app/media
     ports:
       - "8000:8000"
     depends_on:

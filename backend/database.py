@@ -131,11 +131,28 @@ class DatabaseManager:
                         message_text TEXT,
                         message_date BIGINT,
                         has_media BOOLEAN DEFAULT FALSE,
+                        media_info JSONB,
+                        media_path TEXT,
                         fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                     )
                 ''')
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_telegram_messages_token_id ON telegram_messages(token_id)')
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_telegram_messages_date ON telegram_messages(message_date DESC)')
+
+                # Add media columns if they don't exist (for existing databases)
+                cursor.execute('''
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                                       WHERE table_name='telegram_messages' AND column_name='media_info') THEN
+                            ALTER TABLE telegram_messages ADD COLUMN media_info JSONB;
+                        END IF;
+                        IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                                       WHERE table_name='telegram_messages' AND column_name='media_path') THEN
+                            ALTER TABLE telegram_messages ADD COLUMN media_path TEXT;
+                        END IF;
+                    END $$;
+                ''')
 
                 # API Keys table
                 cursor.execute('''
@@ -399,11 +416,24 @@ class DatabaseManager:
             return False
 
     def get_telegram_tokens(self) -> List[Dict[str, Any]]:
-        """Get all stored Telegram tokens"""
+        """Get all stored Telegram tokens with message counts"""
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor(cursor_factory=RealDictCursor)
-                cursor.execute("SELECT * FROM telegram_tokens ORDER BY added_at DESC")
+                cursor.execute('''
+                    SELECT t.*,
+                           COALESCE(m.message_count, 0) as message_count,
+                           COALESCE(m.media_count, 0) as media_count
+                    FROM telegram_tokens t
+                    LEFT JOIN (
+                        SELECT token_id,
+                               COUNT(*) as message_count,
+                               SUM(CASE WHEN has_media THEN 1 ELSE 0 END) as media_count
+                        FROM telegram_messages
+                        GROUP BY token_id
+                    ) m ON t.id = m.token_id
+                    ORDER BY t.added_at DESC
+                ''')
                 return [dict(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"[DB ERROR] Failed to get telegram tokens: {e}")
@@ -419,6 +449,18 @@ class DatabaseManager:
                 return dict(row) if row else None
         except Exception as e:
             print(f"[DB ERROR] Failed to get telegram token: {e}")
+            return None
+
+    def get_telegram_token_value(self, token_id: int) -> Optional[str]:
+        """Get the raw token value for a specific token ID"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT token FROM telegram_tokens WHERE id = %s", (token_id,))
+                row = cursor.fetchone()
+                return row[0] if row else None
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get telegram token value: {e}")
             return None
 
     def delete_telegram_token(self, token_id: int) -> bool:
@@ -442,13 +484,17 @@ class DatabaseManager:
 
                 for msg in messages:
                     try:
+                        has_media = msg.get('has_photo') or msg.get('has_document') or msg.get('has_video') or msg.get('has_audio')
+                        media_info = msg.get('media_info')
+
                         cursor.execute('''
                             INSERT INTO telegram_messages
                             (token_id, update_id, message_id, from_user_id, from_username,
                              from_first_name, chat_id, chat_type, chat_title, message_text,
-                             message_date, has_media)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                            ON CONFLICT (update_id) DO NOTHING
+                             message_date, has_media, media_info)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (update_id) DO UPDATE SET
+                                media_info = COALESCE(EXCLUDED.media_info, telegram_messages.media_info)
                         ''', (
                             token_id,
                             msg.get('update_id'),
@@ -461,7 +507,8 @@ class DatabaseManager:
                             msg.get('chat', {}).get('title'),
                             msg.get('text'),
                             msg.get('date'),
-                            msg.get('has_photo') or msg.get('has_document') or msg.get('has_video')
+                            has_media,
+                            json.dumps(media_info) if media_info else None
                         ))
                         if cursor.rowcount > 0:
                             saved_count += 1
@@ -473,6 +520,39 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to save telegram messages: {e}")
             return 0
+
+    def update_telegram_message_media_path(self, message_id: int, media_path: str) -> bool:
+        """Update the media_path for a downloaded media file"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE telegram_messages
+                    SET media_path = %s
+                    WHERE id = %s
+                ''', (media_path, message_id))
+                conn.commit()
+                return cursor.rowcount > 0
+        except Exception as e:
+            print(f"[DB ERROR] Failed to update media path: {e}")
+            return False
+
+    def get_telegram_message_by_id(self, message_id: int) -> Optional[Dict[str, Any]]:
+        """Get a single telegram message by database ID"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute('''
+                    SELECT tm.*, tt.token
+                    FROM telegram_messages tm
+                    JOIN telegram_tokens tt ON tm.token_id = tt.id
+                    WHERE tm.id = %s
+                ''', (message_id,))
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get telegram message: {e}")
+            return None
 
     def get_telegram_messages(self, token_id: Optional[int] = None, limit: int = 100) -> List[Dict[str, Any]]:
         """Get Telegram messages from database"""

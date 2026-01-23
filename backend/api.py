@@ -1,9 +1,11 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Optional
 import asyncio
 import json
+import os
 from scanner import DeepWebScanner, AsyncDeepWebScanner
 from database import db
 from telegram_manager import telegram_manager
@@ -13,6 +15,11 @@ import time
 from datetime import datetime, timedelta
 
 app = FastAPI()
+
+# Mount media directory for serving downloaded telegram media
+media_dir = os.path.join(os.path.dirname(__file__), 'media')
+os.makedirs(media_dir, exist_ok=True)
+app.mount("/media", StaticFiles(directory=media_dir), name="media")
 
 app.add_middleware(
     CORSMiddleware,
@@ -363,25 +370,11 @@ async def delete_telegram_token(token_id: int):
 @app.post("/api/telegram/tokens/{token_id}/fetch-messages")
 async def fetch_telegram_messages(token_id: int):
     """Fetch new messages for a token"""
-    # Get token from database
-    tokens = db.get_telegram_tokens()
-    token_data = next((t for t in tokens if t['id'] == token_id), None)
+    # Get the actual token (unmasked) from database
+    token = db.get_telegram_token_value(token_id)
 
-    if not token_data:
+    if not token:
         return {"success": False, "error": "Token not found"}
-
-    # Get the actual token (need to query again without masking)
-    import sqlite3
-    conn = sqlite3.connect("data/scanner.db")
-    cursor = conn.cursor()
-    cursor.execute("SELECT token FROM telegram_tokens WHERE id = ?", (token_id,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if not row:
-        return {"success": False, "error": "Token not found"}
-
-    token = row[0]
 
     # Fetch messages
     result = telegram_manager.get_messages(token, limit=100)
@@ -408,6 +401,95 @@ async def get_telegram_messages(
     """Get stored Telegram messages"""
     messages = db.get_telegram_messages(token_id=token_id, limit=limit)
     return {"messages": messages, "count": len(messages)}
+
+@app.post("/api/telegram/messages/{message_id}/download-media")
+async def download_telegram_media(message_id: int):
+    """Download media for a specific message"""
+    # Get message with token
+    message = db.get_telegram_message_by_id(message_id)
+
+    if not message:
+        return {"success": False, "error": "Message not found"}
+
+    if not message.get('has_media'):
+        return {"success": False, "error": "Message has no media"}
+
+    # Check if already downloaded
+    if message.get('media_path'):
+        return {
+            "success": True,
+            "already_downloaded": True,
+            "media_path": message['media_path']
+        }
+
+    # Parse media_info
+    media_info = message.get('media_info')
+    if isinstance(media_info, str):
+        import json
+        media_info = json.loads(media_info)
+
+    if not media_info or not media_info.get('file_id'):
+        return {"success": False, "error": "No media file_id found"}
+
+    # Download the media
+    token = message.get('token')
+    if not token:
+        return {"success": False, "error": "Token not found for message"}
+
+    result = telegram_manager.download_media(
+        token=token,
+        file_id=media_info['file_id'],
+        message_id=message['message_id'],
+        media_type=media_info.get('type', 'file')
+    )
+
+    if result.get('success'):
+        # Update the database with the media path
+        db.update_telegram_message_media_path(message_id, result['local_path'])
+
+        # Convert local path to URL-accessible path
+        # local_path: /app/media/telegram/photo/msg_123_xxx.jpg -> /media/telegram/photo/msg_123_xxx.jpg
+        url_path = result['local_path'].replace(telegram_manager.media_dir, '/media/telegram')
+
+        return {
+            "success": True,
+            "media_path": result['local_path'],
+            "media_url": url_path,
+            "filename": result['filename'],
+            "file_size": result['file_size']
+        }
+
+    return {"success": False, "error": result.get('error', 'Download failed')}
+
+@app.post("/api/telegram/messages/download-all-media")
+async def download_all_telegram_media(token_id: Optional[int] = Query(None)):
+    """Download all media from messages that have media but no downloaded file"""
+    messages = db.get_telegram_messages(token_id=token_id, limit=500)
+
+    downloaded = 0
+    failed = 0
+    skipped = 0
+
+    for msg in messages:
+        if not msg.get('has_media'):
+            continue
+
+        if msg.get('media_path'):
+            skipped += 1
+            continue
+
+        result = await download_telegram_media(msg['id'])
+        if result.get('success'):
+            downloaded += 1
+        else:
+            failed += 1
+
+    return {
+        "success": True,
+        "downloaded": downloaded,
+        "failed": failed,
+        "skipped": skipped
+    }
 
 # SMB Scanner Endpoints
 

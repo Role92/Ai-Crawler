@@ -139,11 +139,10 @@ COMPILED_HASH_PATTERNS = {
     'sha512_crypt_hash': re.compile(r'\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}'),  # SHA-512 crypt (most common in modern Linux)
     'sha256_crypt_hash': re.compile(r'\$5\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{43}'),  # SHA-256 crypt
     'md5_crypt_hash': re.compile(r'\$1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}'),  # MD5 crypt (older systems)
-    'blowfish_crypt_hash': re.compile(r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}'),  # Blowfish/bcrypt crypt
+    'bcrypt_hash': re.compile(r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}'),  # bcrypt (Blowfish crypt)
     'des_crypt_hash': re.compile(r'\b[./A-Za-z0-9]{13}\b'),  # DES crypt (very old, 13 chars)
 
     # Modern password hashes
-    'bcrypt_hash': re.compile(r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}'),
     'argon2_hash': re.compile(r'\$argon2(i|d|id)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+'),
     'scrypt_hash': re.compile(r'\$scrypt\$[A-Za-z0-9+/=]+'),
     'yescrypt_hash': re.compile(r'\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+'),  # yescrypt (newer Linux)
@@ -993,11 +992,10 @@ INGESTABLE_HASH_TYPES = {
     'sha512_crypt_hash': 'SHA-512 Crypt',
     'sha256_crypt_hash': 'SHA-256 Crypt',
     'md5_crypt_hash': 'MD5 Crypt',
-    'blowfish_crypt_hash': 'Blowfish Crypt',
+    'bcrypt_hash': 'Bcrypt',
     'yescrypt_hash': 'Yescrypt',
 
     # Modern hashes
-    'bcrypt_hash': 'Bcrypt',
     'argon2_hash': 'Argon2',
     'scrypt_hash': 'Scrypt',
 
