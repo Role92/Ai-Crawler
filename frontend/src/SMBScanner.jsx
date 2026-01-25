@@ -60,7 +60,7 @@ const SMBScanner = () => {
     // Fetch initial status
     const fetchStatus = async () => {
       try {
-        const response = await fetch('http://localhost:8000/api/smb/scan/status');
+        const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/smb/scan/status`);
         if (response.ok) {
           const data = await response.json();
           setScanning(data.running);
@@ -84,7 +84,7 @@ const SMBScanner = () => {
 
   const startScan = async () => {
     try {
-      const response = await fetch('http://localhost:8000/api/smb/scan/start', {
+      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/smb/scan/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -113,7 +113,7 @@ const SMBScanner = () => {
 
   const stopScan = async () => {
     try {
-      await fetch('http://localhost:8000/api/smb/scan/stop', { method: 'POST' });
+      await fetch(`${window.location.protocol}//${window.location.hostname}/api/smb/scan/stop`, { method: 'POST' });
       setScanning(false);
     } catch (error) {
       console.error('Failed to stop SMB scan:', error);

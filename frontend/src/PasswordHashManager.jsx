@@ -67,7 +67,7 @@ const PasswordHashManager = () => {
 
   const loadHashes = async () => {
     try {
-      const response = await fetch('http://localhost:8000/api/hashes');
+      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/hashes`);
       const data = await response.json();
       setHashes(data.hashes || []);
       setSummary(data.summary || { total: 0, cracked: 0, uncracked: 0, by_type: {} });
@@ -87,7 +87,7 @@ const PasswordHashManager = () => {
     setSuccess('');
 
     try {
-      const response = await fetch('http://localhost:8000/api/hashes/add', {
+      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/hashes/add`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newHash)
@@ -116,7 +116,7 @@ const PasswordHashManager = () => {
     }
 
     try {
-      const response = await fetch(`http://localhost:8000/api/hashes/${hashId}/crack`, {
+      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/hashes/${hashId}/crack`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ plaintext: plaintextInput })
@@ -141,7 +141,7 @@ const PasswordHashManager = () => {
     if (!window.confirm('Delete this password hash?')) return;
 
     try {
-      await fetch(`http://localhost:8000/api/hashes/${hashId}`, {
+      await fetch(`${window.location.protocol}//${window.location.hostname}/api/hashes/${hashId}`, {
         method: 'DELETE'
       });
       loadHashes();
@@ -171,7 +171,7 @@ const PasswordHashManager = () => {
   const exportHashes = async () => {
     try {
       const typeParam = filterType !== 'all' ? `?hash_type=${filterType}` : '';
-      const response = await fetch(`http://localhost:8000/api/hashes/export${typeParam}`);
+      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/hashes/export${typeParam}`);
       const data = await response.json();
 
       if (data.success && data.data) {
