@@ -44,7 +44,7 @@ const APIKeyManager = () => {
 
   const loadKeys = async () => {
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/apikeys`);
+      const response = await fetch('http://localhost:8000/api/apikeys');
       const data = await response.json();
       setKeys(data.keys || []);
       setSummary(data.summary || { total: 0, valid: 0, invalid: 0, untested: 0, by_type: {} });
@@ -65,7 +65,7 @@ const APIKeyManager = () => {
     setSuccess('');
 
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/apikeys/add`, {
+      const response = await fetch('http://localhost:8000/api/apikeys/add', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newKey)
@@ -93,7 +93,7 @@ const APIKeyManager = () => {
     setSuccess('');
 
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/apikeys/${keyId}/test`, {
+      const response = await fetch(`http://localhost:8000/api/apikeys/${keyId}/test`, {
         method: 'POST'
       });
 
@@ -123,7 +123,7 @@ const APIKeyManager = () => {
     if (!window.confirm('Delete this API key?')) return;
 
     try {
-      await fetch(`${window.location.protocol}//${window.location.hostname}/api/apikeys/${keyId}`, {
+      await fetch(`http://localhost:8000/api/apikeys/${keyId}`, {
         method: 'DELETE'
       });
       loadKeys();

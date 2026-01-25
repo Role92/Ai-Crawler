@@ -56,7 +56,7 @@ const DeepWebScanner = () => {
     // Fetch initial scan status and findings from database
     const fetchScanStatus = async () => {
       try {
-        const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/scan/status`);
+        const response = await fetch('http://localhost:8000/api/scan/status');
         if (response.ok) {
           const data = await response.json();
           setScanning(data.running);
@@ -79,7 +79,7 @@ const DeepWebScanner = () => {
     const fetchResults = async () => {
       try {
         // Limit scanner view to last 100 findings
-        const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/results?limit=100`);
+        const response = await fetch('http://localhost:8000/api/results?limit=100');
         if (response.ok) {
           const data = await response.json();
           if (data.results && data.results.length > 0) {
@@ -143,7 +143,7 @@ const DeepWebScanner = () => {
     // Poll for status updates every 2 seconds as fallback (WebSocket may not always work)
     const pollInterval = setInterval(async () => {
       try {
-        const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/scan/status`);
+        const response = await fetch('http://localhost:8000/api/scan/status');
         if (response.ok) {
           const data = await response.json();
           setScanning(data.running);
@@ -173,7 +173,7 @@ const DeepWebScanner = () => {
 
   const startScan = async () => {
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/scan/start`, {
+      const response = await fetch('http://localhost:8000/api/scan/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -205,7 +205,7 @@ const DeepWebScanner = () => {
 
   const stopScan = async () => {
     try {
-      await fetch(`${window.location.protocol}//${window.location.hostname}/api/scan/stop`, { method: 'POST' });
+      await fetch('http://localhost:8000/api/scan/stop', { method: 'POST' });
       setScanning(false);
     } catch (error) {
       console.error('Failed to stop scan:', error);

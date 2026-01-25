@@ -18,7 +18,7 @@ const TelegramManager = () => {
 
   const loadTokens = async () => {
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/tokens`);
+      const response = await fetch('http://localhost:8000/api/telegram/tokens');
       const data = await response.json();
       setTokens(data.tokens || []);
     } catch (err) {
@@ -39,7 +39,7 @@ const TelegramManager = () => {
     setSuccess('');
 
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/validate`, {
+      const response = await fetch('http://localhost:8000/api/telegram/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: newToken })
@@ -65,7 +65,7 @@ const TelegramManager = () => {
     if (!window.confirm('Delete this token and all its messages?')) return;
 
     try {
-      await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/tokens/${tokenId}`, {
+      await fetch(`http://localhost:8000/api/telegram/tokens/${tokenId}`, {
         method: 'DELETE'
       });
       loadTokens();
@@ -83,7 +83,7 @@ const TelegramManager = () => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/tokens/${tokenId}/fetch-messages`, {
+      const response = await fetch(`http://localhost:8000/api/telegram/tokens/${tokenId}/fetch-messages`, {
         method: 'POST'
       });
       const data = await response.json();
@@ -112,7 +112,7 @@ const TelegramManager = () => {
 
     for (const token of tokens) {
       try {
-        const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/tokens/${token.id}/fetch-messages`, {
+        const response = await fetch(`http://localhost:8000/api/telegram/tokens/${token.id}/fetch-messages`, {
           method: 'POST'
         });
         const data = await response.json();
@@ -143,7 +143,7 @@ const TelegramManager = () => {
 
   const loadMessages = async (tokenId) => {
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/messages?token_id=${tokenId}`);
+      const response = await fetch(`http://localhost:8000/api/telegram/messages?token_id=${tokenId}`);
       const data = await response.json();
       setMessages(data.messages || []);
     } catch (err) {
@@ -154,7 +154,7 @@ const TelegramManager = () => {
   const downloadMedia = async (messageId) => {
     setDownloadingMedia(prev => ({ ...prev, [messageId]: true }));
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/messages/${messageId}/download-media`, {
+      const response = await fetch(`http://localhost:8000/api/telegram/messages/${messageId}/download-media`, {
         method: 'POST'
       });
       const data = await response.json();
@@ -181,7 +181,7 @@ const TelegramManager = () => {
     setDownloadingAll(true);
     setError('');
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/telegram/messages/download-all-media${selectedTokenId ? `?token_id=${selectedTokenId}` : ''}`, {
+      const response = await fetch(`http://localhost:8000/api/telegram/messages/download-all-media${selectedTokenId ? `?token_id=${selectedTokenId}` : ''}`, {
         method: 'POST'
       });
       const data = await response.json();
@@ -486,7 +486,7 @@ const TelegramManager = () => {
 
                           {msg.media_path ? (
                             <a
-                              href={`${window.location.protocol}//${window.location.hostname}${msg.media_path.replace(/.*\/media\//, '/media/')}`}
+                              href={`http://localhost:8000${msg.media_path.replace(/.*\/media\//, '/media/')}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="px-3 py-1 bg-green-600 hover:bg-green-700 text-white rounded text-sm"
@@ -512,7 +512,7 @@ const TelegramManager = () => {
                         {msg.media_path && mediaInfo?.type === 'photo' && (
                           <div className="mt-3">
                             <img
-                              src={`${window.location.protocol}//${window.location.hostname}${msg.media_path.replace(/.*\/media\//, '/media/')}`}
+                              src={`http://localhost:8000${msg.media_path.replace(/.*\/media\//, '/media/')}`}
                               alt="Downloaded media"
                               className="max-w-full max-h-64 rounded border border-slate-600"
                               onError={(e) => { e.target.style.display = 'none'; }}
@@ -524,7 +524,7 @@ const TelegramManager = () => {
                         {msg.media_path && mediaInfo?.type === 'video' && (
                           <div className="mt-3">
                             <video
-                              src={`${window.location.protocol}//${window.location.hostname}${msg.media_path.replace(/.*\/media\//, '/media/')}`}
+                              src={`http://localhost:8000${msg.media_path.replace(/.*\/media\//, '/media/')}`}
                               controls
                               className="max-w-full max-h-64 rounded border border-slate-600"
                             />
@@ -535,7 +535,7 @@ const TelegramManager = () => {
                         {msg.media_path && (mediaInfo?.type === 'audio' || mediaInfo?.type === 'voice') && (
                           <div className="mt-3">
                             <audio
-                              src={`${window.location.protocol}//${window.location.hostname}${msg.media_path.replace(/.*\/media\//, '/media/')}`}
+                              src={`http://localhost:8000${msg.media_path.replace(/.*\/media\//, '/media/')}`}
                               controls
                               className="w-full"
                             />

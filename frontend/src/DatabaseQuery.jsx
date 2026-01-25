@@ -43,7 +43,7 @@ const DatabaseQuery = () => {
       if (filters.offset) params.append('offset', filters.offset);
       if (filters.category) params.append('category', filters.category);
 
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/results?${params}`);
+      const response = await fetch(`http://localhost:8000/api/results?${params}`);
       if (response.ok) {
         const data = await response.json();
         setResults(data.results || []);
@@ -63,7 +63,7 @@ const DatabaseQuery = () => {
     }
 
     try {
-      const response = await fetch(`${window.location.protocol}//${window.location.hostname}/api/results`, {
+      const response = await fetch('http://localhost:8000/api/results', {
         method: 'DELETE'
       });
       if (response.ok) {
