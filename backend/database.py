@@ -194,6 +194,23 @@ class DatabaseManager:
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_password_hashes_type ON password_hashes(hash_type)')
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_password_hashes_cracked ON password_hashes(is_cracked)')
 
+                # System logs table for error tracking
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS system_logs (
+                        id SERIAL PRIMARY KEY,
+                        timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        level TEXT NOT NULL,
+                        component TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        details TEXT,
+                        ip_range TEXT,
+                        error_type TEXT
+                    )
+                ''')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON system_logs(timestamp DESC)')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_level ON system_logs(level)')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_logs_component ON system_logs(component)')
+
                 conn.commit()
                 print("[DB] Tables initialized successfully")
             except Exception as e:
@@ -252,18 +269,28 @@ class DatabaseManager:
             return False
 
     def get_all_findings(self, limit: Optional[int] = None, offset: int = 0,
-                        category: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Retrieve all findings from database"""
+                        category: Optional[str] = None, search: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Retrieve all findings from database with optional search filter"""
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor(cursor_factory=RealDictCursor)
 
                 query = "SELECT * FROM findings"
                 params = []
+                conditions = []
 
                 if category:
-                    query += " WHERE category = %s"
+                    conditions.append("category = %s")
                     params.append(category)
+
+                if search:
+                    # Search in url, title, and server_info
+                    conditions.append("(url ILIKE %s OR title ILIKE %s OR server_info ILIKE %s)")
+                    search_pattern = f"%{search}%"
+                    params.extend([search_pattern, search_pattern, search_pattern])
+
+                if conditions:
+                    query += " WHERE " + " AND ".join(conditions)
 
                 query += " ORDER BY created_at DESC"
 
@@ -279,17 +306,29 @@ class DatabaseManager:
             print(f"[DB ERROR] Failed to retrieve findings: {e}")
             return []
 
-    def get_findings_count(self, category: Optional[str] = None) -> int:
-        """Get total count of findings"""
+    def get_findings_count(self, category: Optional[str] = None, search: Optional[str] = None) -> int:
+        """Get total count of findings with optional search filter"""
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
 
-                if category:
-                    cursor.execute("SELECT COUNT(*) FROM findings WHERE category = %s", (category,))
-                else:
-                    cursor.execute("SELECT COUNT(*) FROM findings")
+                query = "SELECT COUNT(*) FROM findings"
+                params = []
+                conditions = []
 
+                if category:
+                    conditions.append("category = %s")
+                    params.append(category)
+
+                if search:
+                    conditions.append("(url ILIKE %s OR title ILIKE %s OR server_info ILIKE %s)")
+                    search_pattern = f"%{search}%"
+                    params.extend([search_pattern, search_pattern, search_pattern])
+
+                if conditions:
+                    query += " WHERE " + " AND ".join(conditions)
+
+                cursor.execute(query, params)
                 return cursor.fetchone()[0]
         except Exception as e:
             print(f"[DB ERROR] Failed to get findings count: {e}")
@@ -861,6 +900,159 @@ class DatabaseManager:
             else:
                 lines.append(h['hash_value'])
         return '\n'.join(lines)
+
+    # ========================================================================
+    # System Logging
+    # ========================================================================
+
+    def log(self, level: str, component: str, message: str, details: str = None,
+            ip_range: str = None, error_type: str = None) -> bool:
+        """Save a log entry to the database"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    INSERT INTO system_logs (level, component, message, details, ip_range, error_type)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                ''', (level, component, message, details, ip_range, error_type))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to save log: {e}")
+            return False
+
+    def log_error(self, component: str, message: str, details: str = None,
+                  ip_range: str = None, error_type: str = None) -> bool:
+        """Log an error"""
+        print(f"[ERROR] [{component}] {message}")
+        return self.log('ERROR', component, message, details, ip_range, error_type)
+
+    def log_warning(self, component: str, message: str, details: str = None,
+                    ip_range: str = None) -> bool:
+        """Log a warning"""
+        print(f"[WARNING] [{component}] {message}")
+        return self.log('WARNING', component, message, details, ip_range)
+
+    def log_info(self, component: str, message: str, details: str = None,
+                 ip_range: str = None) -> bool:
+        """Log an info message"""
+        return self.log('INFO', component, message, details, ip_range)
+
+    def get_logs(self, level: str = None, component: str = None, limit: int = 100,
+                 offset: int = 0) -> List[Dict[str, Any]]:
+        """Retrieve system logs with optional filtering"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor(cursor_factory=RealDictCursor)
+
+                query = "SELECT * FROM system_logs"
+                params = []
+                conditions = []
+
+                if level:
+                    conditions.append("level = %s")
+                    params.append(level)
+
+                if component:
+                    conditions.append("component = %s")
+                    params.append(component)
+
+                if conditions:
+                    query += " WHERE " + " AND ".join(conditions)
+
+                query += " ORDER BY timestamp DESC"
+
+                if limit:
+                    query += " LIMIT %s OFFSET %s"
+                    params.extend([limit, offset])
+
+                cursor.execute(query, params)
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            print(f"[DB ERROR] Failed to retrieve logs: {e}")
+            return []
+
+    def get_logs_count(self, level: str = None, component: str = None) -> int:
+        """Get total count of logs with optional filtering"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+
+                query = "SELECT COUNT(*) FROM system_logs"
+                params = []
+                conditions = []
+
+                if level:
+                    conditions.append("level = %s")
+                    params.append(level)
+
+                if component:
+                    conditions.append("component = %s")
+                    params.append(component)
+
+                if conditions:
+                    query += " WHERE " + " AND ".join(conditions)
+
+                cursor.execute(query, params)
+                return cursor.fetchone()[0]
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get logs count: {e}")
+            return 0
+
+    def get_logs_summary(self) -> Dict[str, Any]:
+        """Get summary of logs by level and component"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+
+                # By level
+                cursor.execute('''
+                    SELECT level, COUNT(*) as count FROM system_logs
+                    GROUP BY level ORDER BY count DESC
+                ''')
+                by_level = {row[0]: row[1] for row in cursor.fetchall()}
+
+                # By component
+                cursor.execute('''
+                    SELECT component, COUNT(*) as count FROM system_logs
+                    GROUP BY component ORDER BY count DESC
+                ''')
+                by_component = {row[0]: row[1] for row in cursor.fetchall()}
+
+                # Recent errors (last 24 hours)
+                cursor.execute('''
+                    SELECT COUNT(*) FROM system_logs
+                    WHERE level = 'ERROR' AND timestamp > NOW() - INTERVAL '24 hours'
+                ''')
+                recent_errors = cursor.fetchone()[0]
+
+                return {
+                    'by_level': by_level,
+                    'by_component': by_component,
+                    'recent_errors_24h': recent_errors,
+                    'total': sum(by_level.values()) if by_level else 0
+                }
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get logs summary: {e}")
+            return {'by_level': {}, 'by_component': {}, 'recent_errors_24h': 0, 'total': 0}
+
+    def clear_logs(self, older_than_days: int = None) -> bool:
+        """Clear logs, optionally only those older than X days"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                if older_than_days:
+                    cursor.execute(
+                        "DELETE FROM system_logs WHERE timestamp < NOW() - INTERVAL '%s days'",
+                        (older_than_days,)
+                    )
+                else:
+                    cursor.execute("DELETE FROM system_logs")
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to clear logs: {e}")
+            return False
 
 
 # Global database instance

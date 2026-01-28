@@ -2092,7 +2092,12 @@ class AsyncDeepWebScanner:
 
         except asyncio.TimeoutError:
             return None
+        except aiohttp.ClientError as e:
+            # Network errors are common, log only if verbose
+            return None
         except Exception as e:
+            # Log unexpected errors
+            db.log_error('SCANNER', f'Unexpected error checking {ip}:{port}', str(e), error_type=type(e).__name__)
             return None
 
     async def scan_target(self, session: aiohttp.ClientSession, ip: str, port: int):
@@ -2180,15 +2185,33 @@ class AsyncDeepWebScanner:
             ssl=ssl_context
         )
 
-        async with aiohttp.ClientSession(
-            connector=connector,
-            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-        ) as session:
-            # Create tasks for all targets
-            tasks = [self.scan_target(session, ip, port) for ip, port in targets]
+        try:
+            async with aiohttp.ClientSession(
+                connector=connector,
+                headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+            ) as session:
+                # Create tasks for all targets
+                tasks = [self.scan_target(session, ip, port) for ip, port in targets]
 
-            # Run with progress
-            await asyncio.gather(*tasks, return_exceptions=True)
+                # Run with progress and capture exceptions
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+
+                # Log any exceptions that occurred
+                exception_count = 0
+                for result in results:
+                    if isinstance(result, Exception):
+                        exception_count += 1
+                        if exception_count <= 5:  # Only log first 5 to avoid spam
+                            db.log_error('SCANNER', f'Task exception in range {ip_range}',
+                                        str(result), ip_range=ip_range, error_type=type(result).__name__)
+
+                if exception_count > 5:
+                    db.log_warning('SCANNER', f'Suppressed {exception_count - 5} additional exceptions',
+                                  ip_range=ip_range)
+
+        except Exception as e:
+            db.log_error('SCANNER', f'Fatal error scanning range {ip_range}',
+                        str(e), ip_range=ip_range, error_type=type(e).__name__)
 
         if self.callback:
             self.callback({'type': 'stats', 'data': self.stats})
@@ -2236,12 +2259,18 @@ class AsyncDeepWebScanner:
                 }, f, indent=2)
 
             print(f"\n[SAVED] Results saved to {result_file}")
+            db.log_info('SCANNER', f'Scan completed: {self.stats["total_scanned"]} checked, {self.stats["webservers_found"]} found')
 
         except FileNotFoundError:
-            print(f"[ERROR] Input file not found: {input_file}")
+            error_msg = f"Input file not found: {input_file}"
+            print(f"[ERROR] {error_msg}")
+            db.log_error('SCANNER', error_msg, error_type='FileNotFoundError')
         except Exception as e:
-            print(f"[ERROR] Error reading file: {e}")
+            error_msg = f"Error during scan: {str(e)}"
+            print(f"[ERROR] {error_msg}")
+            db.log_error('SCANNER', error_msg, str(e), error_type=type(e).__name__)
 
     def stop(self):
         self.running = False
         print("[STOP] Async scan stopped")
+        db.log_info('SCANNER', 'Scan stopped by user')

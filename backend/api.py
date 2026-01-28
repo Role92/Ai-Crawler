@@ -179,16 +179,21 @@ def _restart_scanner():
         active_scanner.running = True
 
         def run_scan():
-            if scan_config_backup.get('input_file'):
-                active_scanner.scan_from_file(
-                    scan_config_backup['input_file'],
-                    max_workers=scan_config_backup['threads']
-                )
-            elif scan_config_backup.get('ip_range'):
-                active_scanner.scan_ip_range(
-                    scan_config_backup['ip_range'],
-                    max_workers=scan_config_backup['threads']
-                )
+            try:
+                if scan_config_backup.get('input_file'):
+                    active_scanner.scan_from_file(
+                        scan_config_backup['input_file'],
+                        max_workers=scan_config_backup['threads']
+                    )
+                elif scan_config_backup.get('ip_range'):
+                    active_scanner.scan_ip_range(
+                        scan_config_backup['ip_range'],
+                        max_workers=scan_config_backup['threads']
+                    )
+            except Exception as e:
+                db.log_error('WATCHDOG', f'Scanner thread crashed: {str(e)}',
+                            error_type=type(e).__name__)
+                print(f"[WATCHDOG ERROR] Scanner thread crashed: {e}")
 
         thread = threading.Thread(target=run_scan, daemon=True)
         thread.start()
@@ -250,10 +255,16 @@ async def start_scan(config: ScanConfig):
     active_scanner.running = True
 
     def run_scan():
-        if config.input_file:
-            active_scanner.scan_from_file(config.input_file, max_workers=config.threads)
-        elif config.ip_range:
-            active_scanner.scan_ip_range(config.ip_range, max_workers=config.threads)
+        try:
+            db.log_info('SCANNER', f'Scan started with {config.threads} threads')
+            if config.input_file:
+                active_scanner.scan_from_file(config.input_file, max_workers=config.threads)
+            elif config.ip_range:
+                active_scanner.scan_ip_range(config.ip_range, max_workers=config.threads)
+        except Exception as e:
+            db.log_error('SCANNER', f'Scanner thread crashed: {str(e)}',
+                        error_type=type(e).__name__)
+            print(f"[SCANNER ERROR] Thread crashed: {e}")
 
     thread = threading.Thread(target=run_scan, daemon=True)
     thread.start()
@@ -296,11 +307,12 @@ async def get_status():
 async def get_results(
     limit: Optional[int] = Query(None, description="Limit number of results"),
     offset: int = Query(0, description="Offset for pagination"),
-    category: Optional[str] = Query(None, description="Filter by category")
+    category: Optional[str] = Query(None, description="Filter by category"),
+    search: Optional[str] = Query(None, description="Search in URL, title, server info")
 ):
-    # Get findings from database
-    findings = db.get_all_findings(limit=limit, offset=offset, category=category)
-    total_count = db.get_findings_count(category=category)
+    # Get findings from database with optional search filter
+    findings = db.get_all_findings(limit=limit, offset=offset, category=category, search=search)
+    total_count = db.get_findings_count(category=category, search=search)
     categories_summary = db.get_categories_summary()
 
     return {
@@ -313,6 +325,32 @@ async def get_results(
 async def clear_results():
     """Clear all findings from database"""
     db.clear_findings()
+    return {"status": "cleared"}
+
+# System Logs Endpoints
+
+@app.get("/api/logs")
+async def get_logs(
+    level: Optional[str] = Query(None, description="Filter by log level (ERROR, WARNING, INFO)"),
+    component: Optional[str] = Query(None, description="Filter by component"),
+    limit: int = Query(100, description="Limit number of results"),
+    offset: int = Query(0, description="Offset for pagination")
+):
+    """Get system logs with optional filtering"""
+    logs = db.get_logs(level=level, component=component, limit=limit, offset=offset)
+    total = db.get_logs_count(level=level, component=component)
+    summary = db.get_logs_summary()
+
+    return {
+        "logs": logs,
+        "total": total,
+        "summary": summary
+    }
+
+@app.delete("/api/logs")
+async def clear_logs(older_than_days: Optional[int] = Query(None, description="Only clear logs older than X days")):
+    """Clear system logs"""
+    db.clear_logs(older_than_days=older_than_days)
     return {"status": "cleared"}
 
 # Telegram Token Management Endpoints

@@ -10,6 +10,7 @@ const KeyIcon = () => <span>🔑</span>;
 const FileIcon = () => <span>📄</span>;
 const UploadIcon = () => <span>📤</span>;
 const ArchiveIcon = () => <span>📦</span>;
+const DownloadIcon = () => <span>⬇️</span>;
 
 const DatabaseQuery = () => {
   const [results, setResults] = useState([]);
@@ -42,6 +43,7 @@ const DatabaseQuery = () => {
       if (filters.limit) params.append('limit', filters.limit);
       if (filters.offset) params.append('offset', filters.offset);
       if (filters.category) params.append('category', filters.category);
+      if (filters.searchText) params.append('search', filters.searchText);
 
       const response = await fetch(`/api/results?${params}`);
       if (response.ok) {
@@ -55,6 +57,34 @@ const DatabaseQuery = () => {
     } finally {
       setLoading(false);
     }
+  };
+
+  // Export URLs to text file
+  const exportUrls = () => {
+    const urls = filteredResults.map(r => r.url).join('\n');
+    const blob = new Blob([urls], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'urls.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Export IPs only to text file
+  const exportIps = () => {
+    const ips = [...new Set(filteredResults.map(r => r.ip))].join('\n');
+    const blob = new Blob([ips], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ips.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const clearDatabase = async () => {
@@ -104,18 +134,14 @@ const DatabaseQuery = () => {
     return colors[category] || 'bg-gray-500/20 text-gray-400 border-gray-500/30';
   };
 
-  // Client-side filtering for boolean fields
+  // Client-side filtering for boolean fields only (search is now server-side)
   const filteredResults = results.filter(r => {
-    const matchesText = !filters.searchText ||
-      r.url.toLowerCase().includes(filters.searchText.toLowerCase()) ||
-      r.title?.toLowerCase().includes(filters.searchText.toLowerCase());
-
     const matchesVuln = !filters.hasVulnerability || r.has_vulnerability;
     const matchesLogin = !filters.hasLoginForm || r.has_login_form;
     const matchesCreds = !filters.hasDefaultCreds || r.has_default_creds;
     const matchesSecrets = !filters.hasSecrets || r.has_secrets;
 
-    return matchesText && matchesVuln && matchesLogin && matchesCreds && matchesSecrets;
+    return matchesVuln && matchesLogin && matchesCreds && matchesSecrets;
   });
 
   return (
@@ -204,12 +230,13 @@ const DatabaseQuery = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
             <div>
-              <label className="block text-sm text-slate-400 mb-2">Search Text</label>
+              <label className="block text-sm text-slate-400 mb-2">Search Text (URL, title, server)</label>
               <input
                 type="text"
                 value={filters.searchText}
                 onChange={(e) => setFilters({...filters, searchText: e.target.value})}
-                placeholder="Search URL, title..."
+                onKeyDown={(e) => e.key === 'Enter' && fetchResults()}
+                placeholder="Search URL, title, server... (press Enter)"
                 className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
               />
             </div>
@@ -269,7 +296,7 @@ const DatabaseQuery = () => {
             </label>
           </div>
 
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               onClick={fetchResults}
               className="bg-purple-600 hover:bg-purple-700 px-6 py-2 rounded font-semibold transition"
@@ -291,12 +318,30 @@ const DatabaseQuery = () => {
             >
               Reset Filters
             </button>
-            <button
-              onClick={clearDatabase}
-              className="bg-red-600 hover:bg-red-700 px-6 py-2 rounded font-semibold transition ml-auto"
-            >
-              Clear Database
-            </button>
+            <div className="flex gap-2 ml-auto">
+              <button
+                onClick={exportUrls}
+                disabled={filteredResults.length === 0}
+                className="bg-cyan-600 hover:bg-cyan-700 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 rounded font-semibold transition flex items-center gap-2"
+                title="Export full URLs to text file"
+              >
+                <DownloadIcon /> URLs ({filteredResults.length})
+              </button>
+              <button
+                onClick={exportIps}
+                disabled={filteredResults.length === 0}
+                className="bg-teal-600 hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 rounded font-semibold transition flex items-center gap-2"
+                title="Export unique IPs to text file"
+              >
+                <DownloadIcon /> IPs ({[...new Set(filteredResults.map(r => r.ip))].length})
+              </button>
+              <button
+                onClick={clearDatabase}
+                className="bg-red-600 hover:bg-red-700 px-6 py-2 rounded font-semibold transition"
+              >
+                Clear Database
+              </button>
+            </div>
           </div>
         </div>
 

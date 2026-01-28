@@ -4,6 +4,7 @@ import DatabaseQuery from './DatabaseQuery';
 import SMBScanner from './SMBScanner';
 import APIKeyManager from './APIKeyManager';
 import PasswordHashManager from './PasswordHashManager';
+import LogViewer from './LogViewer';
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -21,7 +22,7 @@ const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
 const DeepWebScanner = () => {
-  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', 'apikeys', or 'hashes'
+  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', 'apikeys', 'hashes', or 'logs'
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -309,6 +310,8 @@ const DeepWebScanner = () => {
         return <APIKeyManager />;
       case 'hashes':
         return <PasswordHashManager />;
+      case 'logs':
+        return <LogViewer />;
       default:
         return renderScannerView();
     }
@@ -875,6 +878,16 @@ const DeepWebScanner = () => {
             }`}
           >
             #️⃣ Hashes
+          </button>
+          <button
+            onClick={() => setCurrentView('logs')}
+            className={`px-6 py-2 rounded font-medium transition ${
+              currentView === 'logs'
+                ? 'bg-red-600 text-white'
+                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
+            }`}
+          >
+            Logs
           </button>
         </div>
 
