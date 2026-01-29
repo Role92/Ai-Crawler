@@ -372,15 +372,13 @@ const APIKeyManager = () => {
                     </div>
 
                     <div className="flex gap-2 ml-4">
-                      {(key.is_valid === 1 || key.is_valid === true) && (
-                        <button
-                          onClick={() => copyKey(key.key_value_full || key.key_value)}
-                          className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 text-white rounded transition flex items-center gap-1"
-                          title="Copy API key to clipboard"
-                        >
-                          <span>📋</span> Copy
-                        </button>
-                      )}
+                      <button
+                        onClick={() => copyKey(key.key_value_full || key.key_value)}
+                        className="px-3 py-1 text-sm bg-green-600 hover:bg-green-700 text-white rounded transition flex items-center gap-1"
+                        title="Copy API key to clipboard"
+                      >
+                        <span>📋</span> Copy
+                      </button>
                       {canTestKey(key.key_type) && (
                         <button
                           onClick={() => testKey(key.id)}

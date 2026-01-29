@@ -217,7 +217,15 @@ def scanner_callback(data):
             return  # Skip this update
         last_stats_update = current_time
 
-    send_update_sync(data)
+    # Deep copy data to avoid "Set changed size during iteration" when
+    # json.dumps serializes while another thread/coroutine mutates stats
+    import copy
+    try:
+        safe_data = copy.deepcopy(data)
+    except Exception:
+        safe_data = {'type': data.get('type', 'stats'), 'data': {}}
+
+    send_update_sync(safe_data)
 
 @app.post("/api/scan/start")
 async def start_scan(config: ScanConfig):
