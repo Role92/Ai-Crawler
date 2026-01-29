@@ -21,8 +21,19 @@ const UploadIcon = () => <span>📤</span>;
 const ArchiveIcon = () => <span>📦</span>;
 const FileIcon = () => <span>📄</span>;
 
+const NAV_ITEMS = [
+  { id: 'scanner', label: 'Scanner', icon: '🌐' },
+  { id: 'smb', label: 'SMB', icon: '🗂️' },
+  { id: 'telegram', label: 'Telegram', icon: '📱' },
+  { id: 'database', label: 'Database', icon: '💾' },
+  { id: 'apikeys', label: 'API Keys', icon: '🔑' },
+  { id: 'hashes', label: 'Hashes', icon: '#️⃣' },
+  { id: 'logs', label: 'Logs', icon: '📋' },
+];
+
 const DeepWebScanner = () => {
-  const [currentView, setCurrentView] = useState('scanner'); // 'scanner', 'telegram', 'database', 'smb', 'apikeys', 'hashes', or 'logs'
+  const [currentView, setCurrentView] = useState('scanner');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
   const [stats, setStats] = useState({
@@ -318,7 +329,8 @@ const DeepWebScanner = () => {
   };
 
   const renderScannerView = () => (
-    <>
+    <div className="text-white p-6">
+      <div className="max-w-7xl mx-auto">
       <div className="mb-8">
         <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
           Deep Web Scanner Pro
@@ -811,89 +823,67 @@ const DeepWebScanner = () => {
             )}
           </div>
         </div>
-    </>
+      </div>
+    </div>
   );
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Navigation */}
-        <div className="mb-6 flex gap-3">
-          <button
-            onClick={() => setCurrentView('scanner')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'scanner'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            🌐 Scanner
-          </button>
-          <button
-            onClick={() => setCurrentView('smb')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'smb'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            🗂️ SMB
-          </button>
-          <button
-            onClick={() => setCurrentView('telegram')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'telegram'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            📱 Telegram Manager
-          </button>
-          <button
-            onClick={() => setCurrentView('database')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'database'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            💾 Database Query
-          </button>
-          <button
-            onClick={() => setCurrentView('apikeys')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'apikeys'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            🔑 API Keys
-          </button>
-          <button
-            onClick={() => setCurrentView('hashes')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'hashes'
-                ? 'bg-purple-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            #️⃣ Hashes
-          </button>
-          <button
-            onClick={() => setCurrentView('logs')}
-            className={`px-6 py-2 rounded font-medium transition ${
-              currentView === 'logs'
-                ? 'bg-red-600 text-white'
-                : 'bg-slate-800/50 text-slate-400 hover:bg-slate-700'
-            }`}
-          >
-            Logs
-          </button>
-        </div>
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white flex">
+      {/* Mobile hamburger */}
+      <button
+        onClick={() => setSidebarOpen(!sidebarOpen)}
+        className="lg:hidden fixed top-4 left-4 z-50 bg-slate-800 p-2 rounded-lg border border-slate-600"
+      >
+        <span className="text-xl">{sidebarOpen ? '✕' : '☰'}</span>
+      </button>
 
-        {/* Content based on current view */}
+      {/* Overlay for mobile */}
+      {sidebarOpen && (
+        <div
+          className="lg:hidden fixed inset-0 bg-black/50 z-30"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside className={`
+        fixed lg:sticky top-0 left-0 h-screen z-40
+        w-56 bg-slate-950/90 backdrop-blur-sm border-r border-slate-700
+        flex flex-col
+        transition-transform duration-200 ease-in-out
+        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+      `}>
+        <div className="p-4 border-b border-slate-700">
+          <h1 className="text-lg font-bold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
+            Deep Web Scanner
+          </h1>
+          <p className="text-xs text-slate-500 mt-1">Security Research Tool</p>
+        </div>
+        <nav className="flex-1 py-2 overflow-y-auto">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => { setCurrentView(item.id); setSidebarOpen(false); }}
+              className={`w-full text-left px-4 py-3 flex items-center gap-3 transition text-sm ${
+                currentView === item.id
+                  ? 'bg-purple-600/30 text-white border-r-2 border-purple-400'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <span>{item.icon}</span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="p-4 border-t border-slate-700 text-xs text-slate-600">
+          v2.0 &middot; PostgreSQL
+        </div>
+      </aside>
+
+      {/* Main content */}
+      <main className="flex-1 min-h-screen overflow-auto">
         {renderContent()}
-      </div>
+      </main>
     </div>
   );
 };

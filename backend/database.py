@@ -22,7 +22,7 @@ class DatabaseManager:
         try:
             self.pool = pool.ThreadedConnectionPool(
                 minconn=2,
-                maxconn=20,
+                maxconn=50,
                 dsn=self.database_url
             )
             print("[DB] Connection pool initialized")
@@ -32,14 +32,26 @@ class DatabaseManager:
 
     @contextmanager
     def _get_connection(self):
-        """Get a connection from the pool"""
+        """Get a connection from the pool with retry"""
         conn = None
         try:
-            conn = self.pool.getconn()
+            for attempt in range(3):
+                try:
+                    conn = self.pool.getconn()
+                    break
+                except pool.PoolError:
+                    if attempt < 2:
+                        import time
+                        time.sleep(0.1 * (attempt + 1))
+                    else:
+                        raise
             yield conn
         finally:
             if conn:
-                self.pool.putconn(conn)
+                try:
+                    self.pool.putconn(conn)
+                except Exception:
+                    pass
 
     def _init_db(self):
         """Initialize database tables"""
@@ -905,9 +917,18 @@ class DatabaseManager:
     # System Logging
     # ========================================================================
 
+    _log_count = 0
+    _log_skip_threshold = 100  # After this many logs per session, only log every 10th
+
     def log(self, level: str, component: str, message: str, details: str = None,
             ip_range: str = None, error_type: str = None) -> bool:
-        """Save a log entry to the database"""
+        """Save a log entry to the database with throttling to protect connection pool"""
+        DatabaseManager._log_count += 1
+        # Throttle non-critical logs to avoid exhausting the connection pool
+        if level != 'ERROR' and DatabaseManager._log_count > self._log_skip_threshold:
+            if DatabaseManager._log_count % 10 != 0:
+                return True
+
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()

@@ -62,13 +62,23 @@
 - **Validity Testing** - Test keys against their respective APIs
 - **Auto-Discovery** - Keys found during scans are automatically added
 - **Smart Cleanup** - Invalid keys are automatically removed
-- **Copy Button** - Quick copy valid keys to clipboard
+- **Copy Button** - One-click copy for all keys
 - **Filtering** - Filter by type or validity status
 
 ### Database Query
-- **Full Search** - Query all scan findings
+- **Server-Side Search** - Full-text search across URLs, titles, and server info
 - **Category Filtering** - Filter by finding type
-- **Export Options** - JSON/CSV export
+- **Boolean Filters** - Filter by vulnerability, login form, default creds, secrets
+- **URL Export** - Export matching URLs to text file
+- **IP Export** - Export unique IPs to text file
+- **Pagination** - Configurable results per page
+
+### System Logs
+- **Error Monitoring** - Track scanner errors, warnings, and info events
+- **Component Filtering** - Filter by Scanner, Watchdog, API, Database, Telegram
+- **24h Error Count** - Quick overview of recent errors
+- **Auto-Refresh** - Live log updates every 10 seconds
+- **Log Cleanup** - Clear old logs (7+ days) or all logs
 
 ### Notifications
 - **Discord Integration** - Real-time alerts for findings
@@ -156,15 +166,17 @@ DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_TOKEN
 
 ## Web Interface
 
-### Navigation Tabs
+### Responsive Sidebar Navigation
 
-| Tab | Description |
-|-----|-------------|
+| Section | Description |
+|---------|-------------|
 | **Scanner** | Main IP scanning interface |
 | **SMB** | SMB share scanner |
-| **Telegram Manager** | Telegram bot token management |
-| **Database Query** | Search all findings |
+| **Telegram** | Telegram bot token management + media |
+| **Database** | Search and export findings |
 | **API Keys** | Manage discovered API keys |
+| **Hashes** | Password hash management |
+| **Logs** | System error and event monitoring |
 
 ### Scanner Features
 
@@ -179,7 +191,7 @@ DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_TOKEN
 1. **Add Keys Manually** - Select type, paste key, add optional name/notes
 2. **Auto-Discovery** - Keys found during scans appear automatically
 3. **Test Keys** - Click "Test" to validate against the service's API
-4. **Copy Valid Keys** - Green "Copy" button for valid keys only
+4. **Copy Keys** - Copy any key to clipboard
 5. **Delete Keys** - Remove unwanted keys
 6. **Filter** - By type (OpenAI, Stripe, etc.) or status (Valid, Invalid, Untested)
 
@@ -208,6 +220,21 @@ curl http://localhost:8000/api/results
 
 # Filter by category
 curl "http://localhost:8000/api/results?category=config"
+
+# Search findings
+curl "http://localhost:8000/api/results?search=ubiquiti&limit=50"
+```
+
+### System Logs
+```bash
+# Get logs
+curl http://localhost:8000/api/logs
+
+# Filter by level/component
+curl "http://localhost:8000/api/logs?level=ERROR&component=SCANNER"
+
+# Clear old logs
+curl -X DELETE "http://localhost:8000/api/logs?older_than_days=7"
 ```
 
 ### API Keys
@@ -264,8 +291,10 @@ deepweb-scanner/
 │   │   ├── App.jsx          # Main React app + Scanner
 │   │   ├── APIKeyManager.jsx # API key management UI
 │   │   ├── TelegramManager.jsx # Telegram messages + media download
-│   │   ├── DatabaseQuery.jsx
-│   │   └── SMBScanner.jsx
+│   │   ├── DatabaseQuery.jsx # Database search + URL/IP export
+│   │   ├── SMBScanner.jsx
+│   │   ├── PasswordHashManager.jsx # Password hash management
+│   │   └── LogViewer.jsx    # System logs dashboard
 │   ├── Dockerfile
 │   └── package.json
 ├── input/
