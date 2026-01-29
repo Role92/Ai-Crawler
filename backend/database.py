@@ -713,6 +713,18 @@ class DatabaseManager:
             print(f"[DB ERROR] Failed to update API key test result: {e}")
             return False
 
+    def update_api_key_type(self, key_id: int, key_type: str) -> bool:
+        """Update the type of an API key"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('UPDATE api_keys SET key_type = %s WHERE id = %s', (key_type, key_id))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to update API key type: {e}")
+            return False
+
     def delete_api_key(self, key_id: int) -> bool:
         """Delete an API key from the database"""
         try:

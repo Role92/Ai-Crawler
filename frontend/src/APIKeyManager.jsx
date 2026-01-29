@@ -8,6 +8,7 @@ const APIKeyManager = () => {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [testingKeyId, setTestingKeyId] = useState(null);
+  const [detectingKeyId, setDetectingKeyId] = useState(null);
 
   // Form state
   const [newKey, setNewKey] = useState({
@@ -35,6 +36,8 @@ const APIKeyManager = () => {
     { value: 'discord', label: 'Discord' },
     { value: 'slack', label: 'Slack' },
     { value: 'twilio', label: 'Twilio' },
+    { value: 'ngrok', label: 'ngrok' },
+    { value: 'auto', label: 'Auto-Detect (test all)' },
     { value: 'other', label: 'Other' }
   ];
 
@@ -130,6 +133,31 @@ const APIKeyManager = () => {
       setSuccess('API key deleted');
     } catch (err) {
       setError('Failed to delete API key');
+    }
+  };
+
+  const autoDetectKey = async (keyId) => {
+    setDetectingKeyId(keyId);
+    setError('');
+    setSuccess('');
+
+    try {
+      const response = await fetch(`/api/apikeys/${keyId}/auto-detect`, {
+        method: 'POST'
+      });
+
+      const data = await response.json();
+
+      if (data.detected_type) {
+        setSuccess(`Key detected as: ${data.detected_type.toUpperCase()} - Valid!`);
+      } else {
+        setError(`Could not detect key type. Tested: ${(data.tested || []).join(', ')}`);
+      }
+      loadKeys();
+    } catch (err) {
+      setError('Failed to auto-detect key type');
+    } finally {
+      setDetectingKeyId(null);
     }
   };
 
@@ -388,6 +416,14 @@ const APIKeyManager = () => {
                           {testingKeyId === key.id ? 'Testing...' : 'Test'}
                         </button>
                       )}
+                      <button
+                        onClick={() => autoDetectKey(key.id)}
+                        disabled={detectingKeyId === key.id}
+                        className="px-3 py-1 text-sm bg-yellow-600 hover:bg-yellow-700 disabled:bg-slate-600 text-white rounded transition"
+                        title="Test key against all known APIs"
+                      >
+                        {detectingKeyId === key.id ? 'Detecting...' : 'Detect'}
+                      </button>
                       <button
                         onClick={() => deleteKey(key.id)}
                         className="px-3 py-1 text-sm bg-red-600/50 hover:bg-red-600 text-red-200 rounded transition"

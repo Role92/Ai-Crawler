@@ -336,6 +336,78 @@ class APIKeyTester:
                 'error': str(e)
             }
 
+    @staticmethod
+    def test_ngrok_key(api_key: str) -> Dict[str, Any]:
+        """Test ngrok API key validity"""
+        try:
+            headers = {
+                'Authorization': f'Bearer {api_key}',
+                'Ngrok-Version': '2'
+            }
+
+            response = requests.get(
+                'https://api.ngrok.com/endpoints',
+                headers=headers,
+                timeout=10
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                endpoints = data.get('endpoints', [])
+                return {
+                    'valid': True,
+                    'info': {
+                        'endpoints': len(endpoints),
+                        'status': 'API key is valid'
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': 'Invalid API key'
+                }
+            elif response.status_code == 429:
+                return {
+                    'valid': True,
+                    'info': {'rate_limited': True},
+                    'error': 'Rate limited - key appears valid'
+                }
+            else:
+                return {
+                    'valid': False,
+                    'info': None,
+                    'error': f'HTTP {response.status_code}: {response.text[:200]}'
+                }
+
+        except requests.exceptions.Timeout:
+            return {
+                'valid': None,
+                'info': None,
+                'error': 'Request timed out'
+            }
+        except Exception as e:
+            return {
+                'valid': None,
+                'info': None,
+                'error': str(e)
+            }
+
+    @classmethod
+    def auto_detect_key(cls, api_key: str) -> Dict[str, Any]:
+        """Try all testers to identify an unknown key type"""
+        results = {}
+        for key_type in cls.get_supported_types():
+            try:
+                result = cls.test_key(key_type, api_key)
+                if result['valid'] is True:
+                    return {'detected_type': key_type, 'result': result}
+                results[key_type] = result
+            except Exception:
+                continue
+        return {'detected_type': None, 'result': None, 'tested': list(results.keys())}
+
     @classmethod
     def test_key(cls, key_type: str, api_key: str) -> Dict[str, Any]:
         """Test an API key based on its type"""
@@ -356,6 +428,9 @@ class APIKeyTester:
             'huggingface_token': cls.test_huggingface_token,
             'sendgrid': cls.test_sendgrid_key,
             'sendgrid_api': cls.test_sendgrid_key,
+            'ngrok': cls.test_ngrok_key,
+            'ngrok_api_key': cls.test_ngrok_key,
+            'ngrok_authtoken': cls.test_ngrok_key,
         }
 
         tester = testers.get(key_type.lower())
@@ -378,7 +453,8 @@ class APIKeyTester:
             'stripe',
             'github',
             'huggingface',
-            'sendgrid'
+            'sendgrid',
+            'ngrok'
         ]
 
 

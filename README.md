@@ -42,6 +42,7 @@
 | Cloud | AWS, Azure, GCP, DigitalOcean, Linode |
 | Communication | Twilio, SendGrid, Mailchimp, Mailgun, Slack |
 | Social | GitHub, Discord, Facebook, Twitter, Twitch, Instagram |
+| Tunneling | ngrok |
 | E-commerce | Shopify |
 | Package Managers | npm, PyPI, RubyGems |
 
@@ -62,6 +63,7 @@
 - **Validity Testing** - Test keys against their respective APIs
 - **Auto-Discovery** - Keys found during scans are automatically added
 - **Smart Cleanup** - Invalid keys are automatically removed
+- **Auto-Detect** - Unknown key? Test against all APIs to identify the service
 - **Copy Button** - One-click copy for all keys
 - **Filtering** - Filter by type or validity status
 

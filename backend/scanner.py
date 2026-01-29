@@ -103,6 +103,10 @@ COMPILED_API_PATTERNS = {
     'pypi_token': re.compile(r'pypi-[a-zA-Z0-9_-]{50,}'),
     'rubygems_token': re.compile(r'rubygems_[a-f0-9]{48}'),
 
+    # ngrok
+    'ngrok_api_key': re.compile(r'ngrok-[a-zA-Z0-9]{24,}'),
+    'ngrok_authtoken': re.compile(r'[0-9a-zA-Z]{24}_[0-9a-zA-Z]{24,}'),
+
     # Other Services
     'heroku_api': re.compile(r'[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}'),
     'jwt_token': re.compile(r'eyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+'),

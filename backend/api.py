@@ -685,6 +685,36 @@ async def test_api_key(key_id: int):
         "test_result": result
     }
 
+@app.post("/api/apikeys/{key_id}/auto-detect")
+async def auto_detect_api_key(key_id: int):
+    """Auto-detect key type by testing against all supported APIs"""
+    key_data = db.get_api_key_by_id(key_id)
+
+    if not key_data:
+        return {"success": False, "error": "API key not found"}
+
+    key_value = key_data.get('key_value')
+
+    result = api_key_tester.auto_detect_key(key_value)
+
+    if result['detected_type']:
+        db.update_api_key_type(key_id, result['detected_type'])
+        db.update_api_key_test_result(key_id, True, result['result'])
+        return {
+            "success": True,
+            "key_id": key_id,
+            "detected_type": result['detected_type'],
+            "test_result": result['result']
+        }
+    else:
+        return {
+            "success": True,
+            "key_id": key_id,
+            "detected_type": None,
+            "tested": result.get('tested', []),
+            "message": "Could not detect key type - no API accepted this key"
+        }
+
 @app.delete("/api/apikeys/{key_id}")
 async def delete_api_key(key_id: int):
     """Delete an API key"""
