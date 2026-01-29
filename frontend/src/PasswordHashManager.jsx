@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
+import { useToast } from './Toast';
 
 const PasswordHashManager = () => {
   const [hashes, setHashes] = useState([]);
   const [summary, setSummary] = useState({ total: 0, cracked: 0, uncracked: 0, by_type: {} });
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
   const [crackingHashId, setCrackingHashId] = useState(null);
   const [plaintextInput, setPlaintextInput] = useState('');
+  const { showError, showSuccess, ToastContainer } = useToast();
 
   // Form state
   const [newHash, setNewHash] = useState({
@@ -72,19 +72,17 @@ const PasswordHashManager = () => {
       setHashes(data.hashes || []);
       setSummary(data.summary || { total: 0, cracked: 0, uncracked: 0, by_type: {} });
     } catch (err) {
-      setError('Failed to load password hashes');
+      showError('Failed to load password hashes');
     }
   };
 
   const addHash = async () => {
     if (!newHash.hash_value.trim()) {
-      setError('Please enter a hash value');
+      showError('Please enter a hash value');
       return;
     }
 
     setLoading(true);
-    setError('');
-    setSuccess('');
 
     try {
       const response = await fetch('/api/hashes/add', {
@@ -96,14 +94,14 @@ const PasswordHashManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess('Password hash added successfully');
+        showSuccess('Password hash added successfully');
         setNewHash({ hash_type: 'sha512_crypt_hash', hash_value: '', username: '', notes: '' });
         loadHashes();
       } else {
-        setError(data.error || 'Failed to add hash');
+        showError(data.error || 'Failed to add hash');
       }
     } catch (err) {
-      setError('Failed to add password hash');
+      showError('Failed to add password hash');
     } finally {
       setLoading(false);
     }
@@ -111,7 +109,7 @@ const PasswordHashManager = () => {
 
   const markCracked = async (hashId) => {
     if (!plaintextInput.trim()) {
-      setError('Please enter the cracked plaintext');
+      showError('Please enter the cracked plaintext');
       return;
     }
 
@@ -125,15 +123,15 @@ const PasswordHashManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess('Hash marked as cracked!');
+        showSuccess('Hash marked as cracked!');
         setPlaintextInput('');
         setCrackingHashId(null);
         loadHashes();
       } else {
-        setError(data.error || 'Failed to update hash');
+        showError(data.error || 'Failed to update hash');
       }
     } catch (err) {
-      setError('Failed to mark hash as cracked');
+      showError('Failed to mark hash as cracked');
     }
   };
 
@@ -145,17 +143,16 @@ const PasswordHashManager = () => {
         method: 'DELETE'
       });
       loadHashes();
-      setSuccess('Hash deleted');
+      showSuccess('Hash deleted');
     } catch (err) {
-      setError('Failed to delete hash');
+      showError('Failed to delete hash');
     }
   };
 
   const copyHash = async (hashValue) => {
     try {
       await navigator.clipboard.writeText(hashValue);
-      setSuccess('Hash copied to clipboard!');
-      setTimeout(() => setSuccess(''), 2000);
+      showSuccess('Hash copied to clipboard!');
     } catch (err) {
       const textArea = document.createElement('textarea');
       textArea.value = hashValue;
@@ -163,8 +160,7 @@ const PasswordHashManager = () => {
       textArea.select();
       document.execCommand('copy');
       document.body.removeChild(textArea);
-      setSuccess('Hash copied to clipboard!');
-      setTimeout(() => setSuccess(''), 2000);
+      showSuccess('Hash copied to clipboard!');
     }
   };
 
@@ -185,10 +181,10 @@ const PasswordHashManager = () => {
         a.click();
         window.URL.revokeObjectURL(url);
         document.body.removeChild(a);
-        setSuccess('Hashes exported!');
+        showSuccess('Hashes exported!');
       }
     } catch (err) {
-      setError('Failed to export hashes');
+      showError('Failed to export hashes');
     }
   };
 
@@ -217,25 +213,12 @@ const PasswordHashManager = () => {
 
   return (
     <div className="text-white p-6">
+      <ToastContainer />
       <div className="max-w-7xl mx-auto">
         <div className="mb-6">
           <h1 className="text-3xl font-bold text-white mb-2">#️⃣ Password Hash Manager</h1>
           <p className="text-slate-400">Store and track password hashes found during scans</p>
         </div>
-
-        {error && (
-          <div className="mb-4 p-4 bg-red-900/50 border border-red-500 rounded text-red-200">
-            {error}
-            <button onClick={() => setError('')} className="float-right text-red-300 hover:text-white">x</button>
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-4 p-4 bg-green-900/50 border border-green-500 rounded text-green-200">
-            {success}
-            <button onClick={() => setSuccess('')} className="float-right text-green-300 hover:text-white">x</button>
-          </div>
-        )}
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">

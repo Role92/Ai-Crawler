@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
+import { useToast } from './Toast';
 
 const APIKeyManager = () => {
   const [keys, setKeys] = useState([]);
   const [summary, setSummary] = useState({ total: 0, valid: 0, invalid: 0, untested: 0, by_type: {} });
   const [supportedTypes, setSupportedTypes] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
   const [testingKeyId, setTestingKeyId] = useState(null);
   const [detectingKeyId, setDetectingKeyId] = useState(null);
+  const { showError, showSuccess, ToastContainer } = useToast();
 
   // Form state
   const [newKey, setNewKey] = useState({
@@ -53,19 +53,17 @@ const APIKeyManager = () => {
       setSummary(data.summary || { total: 0, valid: 0, invalid: 0, untested: 0, by_type: {} });
       setSupportedTypes(data.supported_test_types || []);
     } catch (err) {
-      setError('Failed to load API keys');
+      showError('Failed to load API keys');
     }
   };
 
   const addKey = async () => {
     if (!newKey.key_value.trim()) {
-      setError('Please enter an API key value');
+      showError('Please enter an API key value');
       return;
     }
 
     setLoading(true);
-    setError('');
-    setSuccess('');
 
     try {
       const response = await fetch('/api/apikeys/add', {
@@ -77,14 +75,14 @@ const APIKeyManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess('API key added successfully');
+        showSuccess('API key added successfully');
         setNewKey({ key_type: 'openai', key_value: '', key_name: '', notes: '' });
         loadKeys();
       } else {
-        setError(data.error || 'Failed to add API key');
+        showError(data.error || 'Failed to add API key');
       }
     } catch (err) {
-      setError('Failed to add API key');
+      showError('Failed to add API key');
     } finally {
       setLoading(false);
     }
@@ -92,8 +90,6 @@ const APIKeyManager = () => {
 
   const testKey = async (keyId) => {
     setTestingKeyId(keyId);
-    setError('');
-    setSuccess('');
 
     try {
       const response = await fetch(`/api/apikeys/${keyId}/test`, {
@@ -105,18 +101,18 @@ const APIKeyManager = () => {
       if (data.success) {
         const result = data.test_result;
         if (result.valid === true) {
-          setSuccess(`Key is VALID! ${result.info ? JSON.stringify(result.info).substring(0, 100) : ''}`);
+          showSuccess(`Key is VALID! ${result.info ? JSON.stringify(result.info).substring(0, 100) : ''}`);
         } else if (result.valid === false) {
-          setError(`Key is INVALID: ${result.error}`);
+          showError(`Key is INVALID: ${result.error}`);
         } else {
-          setError(`Could not determine validity: ${result.error}`);
+          showError(`Could not determine validity: ${result.error}`);
         }
         loadKeys();
       } else {
-        setError(data.error || 'Failed to test API key');
+        showError(data.error || 'Failed to test API key');
       }
     } catch (err) {
-      setError('Failed to test API key');
+      showError('Failed to test API key');
     } finally {
       setTestingKeyId(null);
     }
@@ -130,16 +126,14 @@ const APIKeyManager = () => {
         method: 'DELETE'
       });
       loadKeys();
-      setSuccess('API key deleted');
+      showSuccess('API key deleted');
     } catch (err) {
-      setError('Failed to delete API key');
+      showError('Failed to delete API key');
     }
   };
 
   const autoDetectKey = async (keyId) => {
     setDetectingKeyId(keyId);
-    setError('');
-    setSuccess('');
 
     try {
       const response = await fetch(`/api/apikeys/${keyId}/auto-detect`, {
@@ -149,13 +143,13 @@ const APIKeyManager = () => {
       const data = await response.json();
 
       if (data.detected_type) {
-        setSuccess(`Key detected as: ${data.detected_type.toUpperCase()} - Valid!`);
+        showSuccess(`Key detected as: ${data.detected_type.toUpperCase()} - Valid!`);
       } else {
-        setError(`Could not detect key type. Tested: ${(data.tested || []).join(', ')}`);
+        showError(`Could not detect key type. Tested: ${(data.tested || []).join(', ')}`);
       }
       loadKeys();
     } catch (err) {
-      setError('Failed to auto-detect key type');
+      showError('Failed to auto-detect key type');
     } finally {
       setDetectingKeyId(null);
     }
@@ -164,18 +158,15 @@ const APIKeyManager = () => {
   const copyKey = async (keyValue) => {
     try {
       await navigator.clipboard.writeText(keyValue);
-      setSuccess('API key copied to clipboard!');
-      setTimeout(() => setSuccess(''), 2000);
+      showSuccess('API key copied to clipboard!');
     } catch (err) {
-      // Fallback for older browsers
       const textArea = document.createElement('textarea');
       textArea.value = keyValue;
       document.body.appendChild(textArea);
       textArea.select();
       document.execCommand('copy');
       document.body.removeChild(textArea);
-      setSuccess('API key copied to clipboard!');
-      setTimeout(() => setSuccess(''), 2000);
+      showSuccess('API key copied to clipboard!');
     }
   };
 
@@ -216,25 +207,12 @@ const APIKeyManager = () => {
 
   return (
     <div className="text-white p-6">
+      <ToastContainer />
       <div className="max-w-7xl mx-auto">
         <div className="mb-6">
           <h1 className="text-3xl font-bold text-white mb-2">🔑 API Key Manager</h1>
           <p className="text-slate-400">Store, test, and manage API keys found during scans</p>
         </div>
-
-        {error && (
-          <div className="mb-4 p-4 bg-red-900/50 border border-red-500 rounded text-red-200">
-            {error}
-            <button onClick={() => setError('')} className="float-right text-red-300 hover:text-white">x</button>
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-4 p-4 bg-green-900/50 border border-green-500 rounded text-green-200">
-            {success}
-            <button onClick={() => setSuccess('')} className="float-right text-green-300 hover:text-white">x</button>
-          </div>
-        )}
 
         {/* Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">

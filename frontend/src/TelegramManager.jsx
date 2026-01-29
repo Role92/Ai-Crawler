@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useToast } from './Toast';
 
 const TelegramManager = () => {
   const [tokens, setTokens] = useState([]);
@@ -9,8 +10,7 @@ const TelegramManager = () => {
   const [fetchingAll, setFetchingAll] = useState(false);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadingMedia, setDownloadingMedia] = useState({});
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const { showError, showSuccess, ToastContainer } = useToast();
 
   useEffect(() => {
     loadTokens();
@@ -22,7 +22,7 @@ const TelegramManager = () => {
       const data = await response.json();
       setTokens(data.tokens || []);
     } catch (err) {
-      setError('Failed to load tokens');
+      showError('Failed to load tokens');
     }
   };
 
@@ -30,13 +30,11 @@ const TelegramManager = () => {
 
   const validateAndAddToken = async () => {
     if (!newToken.trim()) {
-      setError('Please enter a token');
+      showError('Please enter a token');
       return;
     }
 
     setLoading(true);
-    setError('');
-    setSuccess('');
 
     try {
       const response = await fetch('/api/telegram/validate', {
@@ -48,14 +46,14 @@ const TelegramManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess(`Token added: @${data.bot_info.username}`);
+        showSuccess(`Token added: @${data.bot_info.username}`);
         setNewToken('');
         loadTokens();
       } else {
-        setError(data.error || 'Invalid token');
+        showError(data.error || 'Invalid token');
       }
     } catch (err) {
-      setError('Failed to validate token');
+      showError('Failed to validate token');
     } finally {
       setLoading(false);
     }
@@ -73,15 +71,14 @@ const TelegramManager = () => {
         setSelectedTokenId('');
         setMessages([]);
       }
-      setSuccess('Token deleted');
+      showSuccess('Token deleted');
     } catch (err) {
-      setError('Failed to delete token');
+      showError('Failed to delete token');
     }
   };
 
   const fetchMessages = async (tokenId) => {
     setLoading(true);
-    setError('');
     try {
       const response = await fetch(`/api/telegram/tokens/${tokenId}/fetch-messages`, {
         method: 'POST'
@@ -89,13 +86,13 @@ const TelegramManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess(`Fetched ${data.fetched} messages, saved ${data.saved} new`);
+        showSuccess(`Fetched ${data.fetched} messages, saved ${data.saved} new`);
         loadMessages(tokenId);
       } else {
-        setError(data.error || 'Failed to fetch messages');
+        showError(data.error || 'Failed to fetch messages');
       }
     } catch (err) {
-      setError('Failed to fetch messages');
+      showError('Failed to fetch messages');
     } finally {
       setLoading(false);
     }
@@ -103,8 +100,6 @@ const TelegramManager = () => {
 
   const fetchAllTokenMessages = async () => {
     setFetchingAll(true);
-    setError('');
-    setSuccess('');
 
     let totalFetched = 0;
     let totalSaved = 0;
@@ -131,9 +126,9 @@ const TelegramManager = () => {
     setFetchingAll(false);
 
     if (errors.length > 0) {
-      setError(`Some errors: ${errors.join(', ')}`);
+      showError(`Some errors: ${errors.join(', ')}`);
     }
-    setSuccess(`Fetched ${totalFetched} messages total, saved ${totalSaved} new across ${tokens.length} bots`);
+    showSuccess(`Fetched ${totalFetched} messages total, saved ${totalSaved} new across ${tokens.length} bots`);
 
     // Reload messages if a token is selected
     if (selectedTokenId) {
@@ -147,7 +142,7 @@ const TelegramManager = () => {
       const data = await response.json();
       setMessages(data.messages || []);
     } catch (err) {
-      setError('Failed to load messages');
+      showError('Failed to load messages');
     }
   };
 
@@ -166,12 +161,12 @@ const TelegramManager = () => {
             ? { ...msg, media_path: data.media_path, media_url: data.media_url }
             : msg
         ));
-        setSuccess(`Downloaded: ${data.filename}`);
+        showSuccess(`Downloaded: ${data.filename}`);
       } else {
-        setError(data.error || 'Failed to download media');
+        showError(data.error || 'Failed to download media');
       }
     } catch (err) {
-      setError('Failed to download media');
+      showError('Failed to download media');
     } finally {
       setDownloadingMedia(prev => ({ ...prev, [messageId]: false }));
     }
@@ -179,7 +174,6 @@ const TelegramManager = () => {
 
   const downloadAllMedia = async () => {
     setDownloadingAll(true);
-    setError('');
     try {
       const response = await fetch(`/api/telegram/messages/download-all-media${selectedTokenId ? `?token_id=${selectedTokenId}` : ''}`, {
         method: 'POST'
@@ -187,16 +181,16 @@ const TelegramManager = () => {
       const data = await response.json();
 
       if (data.success) {
-        setSuccess(`Downloaded ${data.downloaded} files, skipped ${data.skipped} already downloaded, ${data.failed} failed`);
+        showSuccess(`Downloaded ${data.downloaded} files, skipped ${data.skipped} already downloaded, ${data.failed} failed`);
         // Reload messages to update media_path
         if (selectedTokenId) {
           loadMessages(parseInt(selectedTokenId));
         }
       } else {
-        setError(data.error || 'Failed to download all media');
+        showError(data.error || 'Failed to download all media');
       }
     } catch (err) {
-      setError('Failed to download all media');
+      showError('Failed to download all media');
     } finally {
       setDownloadingAll(false);
     }
@@ -227,25 +221,12 @@ const TelegramManager = () => {
 
   return (
     <div className="text-white p-6">
+      <ToastContainer />
       <div className="max-w-7xl mx-auto">
         <div className="mb-6">
           <h1 className="text-3xl font-bold text-white mb-2">Telegram Token Manager</h1>
           <p className="text-slate-400">Manage and monitor Telegram bot tokens</p>
         </div>
-
-        {error && (
-          <div className="mb-4 p-4 bg-red-900/50 border border-red-500 rounded text-red-200">
-            {error}
-            <button onClick={() => setError('')} className="ml-2 text-red-300 hover:text-white">x</button>
-          </div>
-        )}
-
-        {success && (
-          <div className="mb-4 p-4 bg-green-900/50 border border-green-500 rounded text-green-200">
-            {success}
-            <button onClick={() => setSuccess('')} className="ml-2 text-green-300 hover:text-white">x</button>
-          </div>
-        )}
 
         {/* Add Token Section */}
         <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-6 mb-6">
