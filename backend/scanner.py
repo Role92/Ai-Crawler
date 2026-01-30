@@ -1440,26 +1440,27 @@ class DirectoryCrawler:
         
         return local_findings
 
-def take_screenshot(url: str) -> Optional[str]:
+def take_screenshot(url: str):
+    """Take a screenshot of a URL. Returns (base64_string, filepath) or (None, None)."""
     try:
         from playwright.sync_api import sync_playwright
-        
+
         with sync_playwright() as p:
             browser = p.chromium.launch(
-                headless=True, 
+                headless=True,
                 args=['--no-sandbox', '--disable-dev-shm-usage', '--ignore-certificate-errors']
             )
             context = browser.new_context(ignore_https_errors=True)
             page = context.new_page(viewport={'width': 1280, 'height': 720})
-            
+
             try:
                 page.goto(url, timeout=30000, wait_until='domcontentloaded')
                 screenshot_bytes = page.screenshot(full_page=True)
             except Exception as e:
                 print(f"[ERROR] Screenshot navigation failed for {url}: {e}")
                 browser.close()
-                return None
-            
+                return None, None
+
             browser.close()
 
             timestamp = int(time.time())
@@ -1473,12 +1474,12 @@ def take_screenshot(url: str) -> Optional[str]:
                 f.write(screenshot_bytes)
 
             print(f"[SCREENSHOT] Saved: {filepath}")
-            return base64.b64encode(screenshot_bytes).decode('utf-8')
+            return base64.b64encode(screenshot_bytes).decode('utf-8'), str(filepath)
     except Exception as e:
         print(f"[ERROR] Screenshot failed for {url}: {e}")
-        return None
+        return None, None
 
-def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerabilities: List[Dict[str, str]] = None):
+def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerabilities: List[Dict[str, str]] = None, screenshot_path: str = None):
     if not DISCORD_WEBHOOK_URL:
         print("[INFO] Discord webhook not configured")
         return
@@ -1573,9 +1574,20 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
     payload = {"username": "Deep Web Scanner", "embeds": [embed]}
 
     try:
-        response = requests.post(DISCORD_WEBHOOK_URL, json=payload)
+        if screenshot_path and os.path.exists(screenshot_path):
+            embed["image"] = {"url": "attachment://screenshot.png"}
+            import io
+            with open(screenshot_path, 'rb') as f:
+                files = {"file": ("screenshot.png", f, "image/png")}
+                response = requests.post(
+                    DISCORD_WEBHOOK_URL,
+                    data={"payload_json": json.dumps(payload)},
+                    files=files
+                )
+        else:
+            response = requests.post(DISCORD_WEBHOOK_URL, json=payload)
         response.raise_for_status()
-        print(f"[DISCORD] Notification sent for {url}")
+        print(f"[DISCORD] Notification sent for {url}" + (" with screenshot" if screenshot_path else ""))
     except Exception as e:
         print(f"[ERROR] Discord notification failed: {e}")
 
@@ -1769,20 +1781,24 @@ class DeepWebScanner:
                             'findings': all_secrets
                         }
 
-                    send_discord_notification(findings, url, vulns)
                     self.stats['interesting_findings'] += len(findings)
                 else:
                     result['findings'] = []
                     result['findings_count'] = 0
 
-                # Always take screenshot for directory listings with files
+                # Take screenshot for directory listings
                 print(f"[SCREENSHOT] Taking screenshot of {url}...")
-                screenshot = take_screenshot(url)
-                if screenshot:
-                    result['screenshot'] = screenshot
-                    print(f"[SCREENSHOT] Successfully captured and encoded screenshot")
+                screenshot_b64, screenshot_path = take_screenshot(url)
+                if screenshot_b64:
+                    result['screenshot'] = screenshot_b64
+                    print(f"[SCREENSHOT] Successfully captured and saved: {screenshot_path}")
                 else:
+                    screenshot_path = None
                     print(f"[SCREENSHOT] Failed to capture screenshot")
+
+                # Send Discord notification with screenshot
+                if findings:
+                    send_discord_notification(findings, url, vulns, screenshot_path=screenshot_path)
 
                 self.stats['directory_listings'] += 1
 
@@ -2076,12 +2092,27 @@ class AsyncDeepWebScanner:
                                 'findings': all_secrets
                             }
 
-                        # Send Discord notification
-                        send_discord_notification(findings, url, vulns)
                         self.stats['interesting_findings'] += len(findings)
                     else:
                         result['findings'] = []
                         result['findings_count'] = 0
+
+                    # Take screenshot in thread (Playwright is sync)
+                    screenshot_path = None
+                    try:
+                        loop = asyncio.get_event_loop()
+                        screenshot_b64, screenshot_path = await loop.run_in_executor(None, take_screenshot, url)
+                        if screenshot_b64:
+                            result['screenshot'] = screenshot_b64
+                            print(f"[SCREENSHOT] Saved: {screenshot_path}")
+                        else:
+                            print(f"[SCREENSHOT] Failed for {url}")
+                    except Exception as e:
+                        print(f"[SCREENSHOT] Error for {url}: {e}")
+
+                    # Send Discord notification with screenshot
+                    if findings:
+                        send_discord_notification(findings, url, vulns, screenshot_path=screenshot_path)
 
                 # Determine if interesting
                 has_vulns = len(vulns) > 0
