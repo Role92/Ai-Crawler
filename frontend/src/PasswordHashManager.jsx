@@ -382,10 +382,10 @@ const PasswordHashManager = () => {
                         {hash.hash_value_masked || hash.hash_value}
                       </div>
 
-                      {hash.is_cracked === 1 && hash.plaintext && (
+                      {(hash.is_cracked === 1 || hash.is_cracked === true) && hash.plaintext && (
                         <div className="mb-2 p-2 bg-green-900/20 border border-green-700/30 rounded">
                           <span className="text-green-400 text-sm">Plaintext: </span>
-                          <span className="text-green-200 font-mono">{hash.plaintext}</span>
+                          <span className="text-green-200 font-mono text-lg">{hash.plaintext}</span>
                         </div>
                       )}
 
@@ -409,7 +409,7 @@ const PasswordHashManager = () => {
                       >
                         Copy
                       </button>
-                      {hash.is_cracked !== 1 && (
+                      {hash.is_cracked !== 1 && hash.is_cracked !== true && (
                         <button
                           onClick={() => setCrackingHashId(crackingHashId === hash.id ? null : hash.id)}
                           className="px-3 py-1 bg-green-700 hover:bg-green-600 text-white rounded text-xs transition"
