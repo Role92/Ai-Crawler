@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to Deep Web Scanner are documented here.
+
+---
+
+## [2.1] – 2026-05-07
+
+### Added
+- **Active CVE Probe Module** (`cve_prober.py`) – fingerprints running software and sends targeted, non-destructive HTTP requests to confirm 2024/2025 vulnerabilities
+- **2024/2025 CVE coverage:** CVE-2025-24813 (Tomcat Partial PUT RCE), CVE-2025-29927 (Next.js middleware bypass), CVE-2025-0282 & CVE-2024-21887 (Ivanti RCE), CVE-2024-0012 (PAN-OS auth bypass), CVE-2024-38856 & CVE-2024-45195 (OFBiz auth bypass/RCE), CVE-2024-23897 & CVE-2024-43044 (Jenkins file read), CVE-2024-4040 (CrushFTP VFS escape), CVE-2024-21683 (Confluence RCE)
+- **WordPress deep-scan:** user enumeration via REST API, exposed `debug.log`, config backups (`.bak`, `~`, `.swp`), `xmlrpc.php` detection
+- **Active `.env` file probing:** 14 common paths checked on every target independently of directory listings
+- **New API key patterns:** `gitlab_pat` (`glpat-`), `groq_api_key` (`gsk_`), `supabase_service_key` (`sbp_`), `databricks_token` (`dapi`), `cloudinary_url`, `twilio_account_sid` (`AC`)
+- **New API key validators:** GitLab, Groq, Cloudflare, Twilio (all tested against vendor read-only endpoints)
+- **`active_probe_findings` field** in scan results and Discord notifications (with ✅ confirmed / ⚠️ likely indicators)
+
+### Changed
+- **CVE database:** removed all DoS-only, XSS-only, and MEDIUM severity entries – only CRITICAL/HIGH RCE, LFI, and auth-bypass CVEs remain
+- **Caddy removed** from CVE database (too rare, no exploitable CVEs for version detection)
+- **Azure storage key pattern** now requires `AccountKey=` context instead of matching any 86-char base64 string
+
+### Fixed – False Positives
+- Removed `des_crypt_hash` pattern (`\b[./A-Za-z0-9]{13}\b`) – matched any 13-character word (e.g. "conspicuously")
+- Removed `mysql_old_hash` pattern – 16 hex chars appear in too many non-hash contexts
+- Removed 9 overly generic API key patterns with no vendor prefix: `cohere_api_key`, `algolia_api`, `datadog_api`, `linode_token`, `vultr_api_key`, `paypal_client_id`, `twilio_auth_token`, `ngrok_authtoken`, `azure_storage_key` (old form)
+- Fixed broken `heroku_api` regex (character class `[h|H]` was literal, never matched)
+- JWT, BasicAuth, and Bearer token patterns now only trigger in files with sensitive names (`.env`, `config*`, `secret*`, `token*`, etc.)
+- File scanner now skips: `license.txt`, `readme.*`, `changelog.*`, `authors`, `copying`, `contributing`
+- File scanner now skips URLs containing `/sample/`, `/demo/`, `/test/`, `/docs/`, `/fixture/`, `/mock/`
+
+---
+
+## [2.0] – 2026-01-30
+
+### Added
+- **PostgreSQL backend** – migrated from SQLite, connection pooling via psycopg2
+- **Telegram token auto-ingestion** – found bot tokens are validated and stored automatically
+- **Telegram media download** – photos, videos, documents, audio from bot conversations
+- **API Key Manager UI** – centralized storage, validity testing, one-click copy, auto-cleanup of invalid keys
+- **Responsive sidebar navigation** – Scanner, SMB, Telegram, Database, API Keys, Hashes, Logs
+- **System logs dashboard** – ERROR/WARN/INFO with component filtering and 24h overview
+- **ngrok API key detection** – pattern + auto-detection via ngrok API
+- **Auto-detect unknown key type** – test an unknown key against all supported APIs
+- **Screenshots attached to Discord notifications**
+- **Copy button** for all API keys and hashes
+
+### Fixed
+- DB connection pool exhaustion under heavy concurrent scanning
+- Scan crash on malformed HTTP responses
+- Cracked hash plaintext display in hash manager
+
+---
+
+## [1.1] – 2025-11-16
+
+### Added
+- **Watchdog timer** – automatically restarts scans that are stuck for more than 5 minutes
+
+---
+
+## [1.0] – 2025-11-15
+
+### Added
+- **Core IP range scanner** – CIDR, start-end ranges, single IPs; randomized order
+- **Multi-port scanning** – 40+ common web service ports
+- **Directory listing detection and crawler** – crawls open directories recursively, extracts interesting files
+- **Secrets detection** – 40+ API key patterns (AWS, GitHub, Stripe, OpenAI, Anthropic, etc.)
+- **Password hash detection** – bcrypt, SHA-512/256 crypt, MD5 crypt, Argon2, scrypt, phpass, Django PBKDF2, MySQL, MSSQL, NTLM, APR1
+- **Default credential testing** – 50+ common username/password combos, opt-in with confirmation
+- **CVE version detection** – Apache, Nginx, IIS, Lighttpd, Tomcat, Jetty, HAProxy, PHP, WebLogic, JBoss, ColdFusion
+- **Git exposure detection** – checks for accessible `.git/HEAD`, config, index, packed-refs
+- **Telegram Bot Token Manager** – validate tokens, fetch messages and message counts
+- **SMB Scanner** – share discovery, permission testing, file enumeration
+- **Playwright screenshots** – automatic screenshots of directory listings
+- **Discord notifications** – real-time alerts with file listings and secrets
+- **SQLite persistence** – findings saved across sessions
+- **Real-time WebSocket stats** – live IP progress in the browser
+- **React frontend** – scanner UI with result filtering and export (JSON/CSV)
