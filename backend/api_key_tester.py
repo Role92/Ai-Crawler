@@ -337,6 +337,131 @@ class APIKeyTester:
             }
 
     @staticmethod
+    def test_gitlab_token(token: str) -> Dict[str, Any]:
+        """Test GitLab Personal Access Token validity"""
+        try:
+            headers = {'PRIVATE-TOKEN': token}
+            response = requests.get(
+                'https://gitlab.com/api/v4/user',
+                headers=headers,
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    'valid': True,
+                    'info': {
+                        'username': data.get('username'),
+                        'name': data.get('name'),
+                        'email': data.get('email'),
+                        'is_admin': data.get('is_admin', False),
+                        'scopes': response.headers.get('x-oauth-scopes', 'unknown'),
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {'valid': False, 'info': None, 'error': 'Invalid token'}
+            else:
+                return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_groq_key(api_key: str) -> Dict[str, Any]:
+        """Test Groq API key validity"""
+        try:
+            headers = {'Authorization': f'Bearer {api_key}'}
+            response = requests.get(
+                'https://api.groq.com/openai/v1/models',
+                headers=headers,
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                models = data.get('data', [])
+                return {
+                    'valid': True,
+                    'info': {
+                        'models_available': len(models),
+                        'sample_models': [m.get('id') for m in models[:5]],
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {'valid': False, 'info': None, 'error': 'Invalid API key'}
+            elif response.status_code == 429:
+                return {'valid': True, 'info': {'rate_limited': True}, 'error': 'Rate limited - key appears valid'}
+            else:
+                return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_cloudflare_token(token: str) -> Dict[str, Any]:
+        """Test Cloudflare API Token validity"""
+        try:
+            headers = {'Authorization': f'Bearer {token}'}
+            response = requests.get(
+                'https://api.cloudflare.com/client/v4/user/tokens/verify',
+                headers=headers,
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                if data.get('success'):
+                    result_data = data.get('result', {})
+                    return {
+                        'valid': True,
+                        'info': {
+                            'token_id': result_data.get('id'),
+                            'status': result_data.get('status'),
+                        },
+                        'error': None
+                    }
+            elif response.status_code == 401:
+                return {'valid': False, 'info': None, 'error': 'Invalid token'}
+            return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_twilio_credentials(account_sid: str, auth_token: str) -> Dict[str, Any]:
+        """Test Twilio Account SID + Auth Token pair"""
+        try:
+            response = requests.get(
+                'https://api.twilio.com/2010-04-01/Accounts.json',
+                auth=(account_sid, auth_token),
+                timeout=10
+            )
+            if response.status_code == 200:
+                data = response.json()
+                accounts = data.get('accounts', [])
+                account = accounts[0] if accounts else {}
+                return {
+                    'valid': True,
+                    'info': {
+                        'friendly_name': account.get('friendly_name'),
+                        'status': account.get('status'),
+                        'type': account.get('type'),
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {'valid': False, 'info': None, 'error': 'Invalid credentials'}
+            else:
+                return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
     def test_ngrok_key(api_key: str) -> Dict[str, Any]:
         """Test ngrok API key validity"""
         try:
@@ -424,13 +549,21 @@ class APIKeyTester:
             'github': cls.test_github_token,
             'github_token': cls.test_github_token,
             'github_oauth': cls.test_github_token,
+            'github_fine_grained': cls.test_github_token,
             'huggingface': cls.test_huggingface_token,
             'huggingface_token': cls.test_huggingface_token,
             'sendgrid': cls.test_sendgrid_key,
             'sendgrid_api': cls.test_sendgrid_key,
             'ngrok': cls.test_ngrok_key,
             'ngrok_api_key': cls.test_ngrok_key,
-            'ngrok_authtoken': cls.test_ngrok_key,
+            # New testers
+            'gitlab': cls.test_gitlab_token,
+            'gitlab_pat': cls.test_gitlab_token,
+            'gitlab_ci_token': cls.test_gitlab_token,
+            'groq': cls.test_groq_key,
+            'groq_api_key': cls.test_groq_key,
+            'cloudflare': cls.test_cloudflare_token,
+            'cloudflare_token': cls.test_cloudflare_token,
         }
 
         tester = testers.get(key_type.lower())
@@ -454,7 +587,10 @@ class APIKeyTester:
             'github',
             'huggingface',
             'sendgrid',
-            'ngrok'
+            'ngrok',
+            'gitlab',
+            'groq',
+            'cloudflare',
         ]
 
 

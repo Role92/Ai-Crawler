@@ -21,30 +21,73 @@
 - **Randomized Scanning** - Avoids predictable patterns
 - **Multi-Port Support** - 40+ common web service ports
 - **Real-time Progress** - Live IP range and scan statistics via WebSocket
-- **Directory Listings** - Automatically detects open directories
+- **Directory Listings** - Automatically detects and crawls open directories
 - **Sensitive Files** - Config files, backups, credentials, keys
 - **Malicious Files** - Shells, backdoors, exploits detection
 - **Default Credentials** - Tests 50+ common login combinations
-- **Vulnerability Detection** - Checks for known CVEs (Apache, Nginx, IIS, Tomcat)
+- **Version-based CVE Detection** - Checks server headers against known CVE database
+- **Active CVE Probes** - Sends targeted HTTP requests to confirm 2024/2025 vulnerabilities
+- **WordPress Deep-Scan** - User enumeration, debug logs, config backups, xmlrpc.php
+- **Exposed .env Detection** - Actively probes 14 common .env file paths
+
+### Vulnerability Detection
+
+#### Version-based (Server Header)
+Detects known CVEs in Apache, Nginx, IIS, Lighttpd, Tomcat, Jetty, HAProxy, PHP, WebLogic, JBoss, ColdFusion and more. Only CRITICAL/HIGH severity RCE, LFI, and auth-bypass CVEs are included — DoS-only and XSS-only entries are excluded.
+
+#### Active Probes (2024/2025 CVEs)
+`cve_prober.py` fingerprints the running software and sends targeted, non-destructive HTTP requests to confirm exploitability:
+
+| CVE | Product | Type |
+|-----|---------|------|
+| CVE-2025-24813 | Apache Tomcat | Partial PUT RCE (unauthenticated) |
+| CVE-2025-29927 | Next.js | Middleware auth bypass |
+| CVE-2025-0282 | Ivanti Connect Secure | Stack overflow RCE |
+| CVE-2024-21887 | Ivanti Connect Secure | Command injection RCE |
+| CVE-2024-0012 | Palo Alto PAN-OS | Management interface auth bypass |
+| CVE-2024-38856 | Apache OFBiz | Unauthenticated RCE via override_view |
+| CVE-2024-45195 | Apache OFBiz | Auth bypass (direct view request) |
+| CVE-2024-23897 | Jenkins | CLI arbitrary file read |
+| CVE-2024-43044 | Jenkins | Agent-to-controller file read |
+| CVE-2024-4040 | CrushFTP | VFS escape / unauthenticated file read |
+| CVE-2024-21683 | Confluence | RCE via macro execution |
 
 ### Secrets & API Key Detection
-- **40+ API Key Patterns** - Detects keys from major services
-- **Password Hash Detection** - bcrypt, MD5, SHA, Argon2, scrypt, phpass, Django PBKDF2
-- **Auto-Ingestion** - Found API keys are automatically saved and tested
+- **30+ API Key Patterns** - All patterns require vendor-specific prefixes to eliminate false positives
+- **Password Hash Detection** - bcrypt, SHA-512/256 crypt, Argon2, scrypt, phpass, Django PBKDF2, MySQL, MSSQL, NTLM
+- **Low False-Positive Design** - Generic hex/base64 patterns removed; context-only patterns (JWT, Bearer) only trigger in secrets files
+- **Path Filtering** - Skips `/sample/`, `/demo/`, `/test/`, `/docs/`, `license.txt`, `readme.*`, `changelog.*` etc.
+- **Auto-Ingestion** - Found API keys are automatically saved and tested against vendor APIs
 - **Invalid Key Cleanup** - Invalid keys are automatically deleted
-- **Copy to Clipboard** - One-click copy for valid API keys
 
 **Detected API Key Types:**
 | Category | Services |
 |----------|----------|
-| AI/LLM | OpenAI, Anthropic, HuggingFace, Replicate |
-| Payment | Stripe (live/test/restricted), PayPal, Square |
-| Cloud | AWS, Azure, GCP, DigitalOcean, Linode |
-| Communication | Twilio, SendGrid, Mailchimp, Mailgun, Slack |
-| Social | GitHub, Discord, Facebook, Twitter, Twitch, Instagram |
-| Tunneling | ngrok |
-| E-commerce | Shopify |
+| AI/LLM | OpenAI, Anthropic, HuggingFace, Replicate, Groq |
+| Payment | Stripe (live/test/restricted), Square |
+| Cloud | AWS (access + secret key), Azure (with AccountKey= context), GCP service account, DigitalOcean |
+| Communication | Twilio (Account SID + API key), SendGrid, Mailchimp, Mailgun, Slack |
+| Social | GitHub (classic + fine-grained PAT), GitLab PAT, Discord, Twitter, Twitch, Instagram |
+| Database/Backend | Supabase service key, Databricks token, Cloudinary URL |
+| Tunneling | ngrok API key |
+| E-commerce | Shopify (access/shared/customer tokens) |
 | Package Managers | npm, PyPI, RubyGems |
+| Other | Sentry DSN, Firebase FCM, JWT (secrets files only) |
+
+**Validated API Keys** (tested against vendor APIs):
+
+| Service | Endpoint Used | Info Returned |
+|---------|--------------|---------------|
+| OpenAI | `/v1/models` | Available models, org ID |
+| Anthropic | `/v1/messages` | Key validity |
+| Stripe | `/v1/balance` | Balance, live/test mode |
+| GitHub | `/user` | Username, scopes |
+| GitLab | `/api/v4/user` | Username, admin status |
+| HuggingFace | `/api/whoami-v2` | Username, orgs |
+| SendGrid | `/v3/user/profile` | Account info |
+| Groq | `/openai/v1/models` | Available models |
+| Cloudflare | `/client/v4/user/tokens/verify` | Token status |
+| ngrok | `/endpoints` | Active endpoints |
 
 ### SMB Scanner
 - **Share Discovery** - Find accessible SMB shares
@@ -185,7 +228,7 @@ DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_TOKEN
 1. **Start/Stop Scan** - Control scanning with real-time progress
 2. **Credential Testing** - Optional default credential testing (requires confirmation)
 3. **Live Statistics** - IPs scanned, sites found, open directories, sensitive files
-4. **Result Filtering** - Filter by: All, Open Directories, Login Pages, Sensitive Files, Vulnerabilities, Default Creds
+4. **Result Filtering** - Filter by: All, Open Directories, Login Pages, Sensitive Files, Vulnerabilities, Active Probe Findings, Default Creds
 5. **Export** - JSON and CSV export options
 
 ### API Key Manager Features
@@ -279,10 +322,11 @@ curl -X POST http://localhost:8000/api/telegram/messages/1/download
 ```
 deepweb-scanner/
 ├── backend/
-│   ├── scanner.py           # Core scanning logic + secret detection
+│   ├── scanner.py           # Core scanner: IP/port scanning, secrets, CVE version checks, directory crawler
+│   ├── cve_prober.py        # Active CVE probes: targeted HTTP requests to confirm 2024/2025 vulnerabilities
 │   ├── api.py               # FastAPI REST API
 │   ├── database.py          # PostgreSQL persistence with connection pooling
-│   ├── api_key_tester.py    # API key validation
+│   ├── api_key_tester.py    # API key validation against vendor endpoints
 │   ├── telegram_manager.py  # Telegram bot management + media download
 │   ├── smb_scanner.py       # SMB share scanning
 │   ├── migrate_to_postgres.py # Database migration script

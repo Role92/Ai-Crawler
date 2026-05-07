@@ -17,6 +17,7 @@ import random
 from database import db
 from api_key_tester import api_key_tester
 from telegram_manager import telegram_manager
+from cve_prober import run_active_probes
 import aiohttp
 import ssl
 
@@ -30,6 +31,8 @@ requests.packages.urllib3.disable_warnings()
 COMPILED_TELEGRAM_PATTERN = re.compile(r'\d{8,10}:[A-Za-z0-9_-]{35}')
 
 # API key patterns - compiled for performance
+# Rules: only patterns with specific vendor prefixes or strong structural context
+# to avoid false positives. Generic hex/base64 patterns without context are excluded.
 COMPILED_API_PATTERNS = {
     # AWS
     'aws_access_key': re.compile(r'AKIA[0-9A-Z]{16}'),
@@ -40,6 +43,10 @@ COMPILED_API_PATTERNS = {
     'github_app_token': re.compile(r'(ghu|ghs)_[0-9a-zA-Z]{36}'),
     'github_refresh_token': re.compile(r'ghr_[0-9a-zA-Z]{36}'),
     'github_fine_grained': re.compile(r'github_pat_[a-zA-Z0-9]{22}_[a-zA-Z0-9]{59}'),
+
+    # GitLab (specific prefix)
+    'gitlab_pat': re.compile(r'glpat-[a-zA-Z0-9_-]{20,}'),
+    'gitlab_ci_token': re.compile(r'glcit-[a-zA-Z0-9_-]{20,}'),
 
     # Slack
     'slack_token': re.compile(r'xox[baprs]-[0-9]{10,12}-[0-9]{10,12}-[0-9a-zA-Z]{24,32}'),
@@ -67,16 +74,14 @@ COMPILED_API_PATTERNS = {
     'anthropic_api_key': re.compile(r'sk-ant-[a-zA-Z0-9_-]{40,}'),
     'huggingface_token': re.compile(r'hf_[a-zA-Z0-9]{34}'),
     'replicate_token': re.compile(r'r8_[a-zA-Z0-9]{40}'),
-    'cohere_api_key': re.compile(r'[a-zA-Z0-9]{40}'),
+    'groq_api_key': re.compile(r'gsk_[a-zA-Z0-9]{52}'),
 
     # Cloud Providers
-    'azure_storage_key': re.compile(r'[a-zA-Z0-9+/]{86}=='),
+    # azure_storage_key only with AccountKey= context to avoid base64 false positives
+    'azure_storage_key': re.compile(r'AccountKey=[a-zA-Z0-9+/]{86}=='),
     'digitalocean_token': re.compile(r'dop_v1_[a-f0-9]{64}'),
-    'linode_token': re.compile(r'[a-f0-9]{64}'),
-    'vultr_api_key': re.compile(r'[A-Z0-9]{36}'),
 
     # Payment Processors
-    'paypal_client_id': re.compile(r'A[a-zA-Z0-9_-]{79}'),
     'square_access_token': re.compile(r'sq0atp-[a-zA-Z0-9_-]{22}'),
     'square_application': re.compile(r'sq0idp-[a-zA-Z0-9_-]{22}'),
 
@@ -86,14 +91,13 @@ COMPILED_API_PATTERNS = {
     'shopify_access_token': re.compile(r'shpca_[a-fA-F0-9]{32}'),
 
     # Social Media
-    'facebook_access_token': re.compile(r'EAA[a-zA-Z0-9]+'),
-    'twitter_bearer': re.compile(r'AAAAAAAAAAAAAAAAAAA[a-zA-Z0-9%]+'),
+    'twitter_bearer': re.compile(r'AAAAAAAAAAAAAAAAAAA[a-zA-Z0-9%]{30,}'),
     'twitch_oauth': re.compile(r'oauth:[a-z0-9]{30}'),
-    'instagram_access_token': re.compile(r'IGQV[a-zA-Z0-9_-]+'),
+    'instagram_access_token': re.compile(r'IGQV[a-zA-Z0-9_-]{20,}'),
 
-    # Communication
+    # Communication (twilio_api has SK prefix - specific enough; twilio_auth_token removed - too generic)
     'twilio_api': re.compile(r'SK[0-9a-fA-F]{32}'),
-    'twilio_auth_token': re.compile(r'[a-f0-9]{32}'),
+    'twilio_account_sid': re.compile(r'AC[a-zA-Z0-9]{32}'),
     'sendgrid_api': re.compile(r'SG\.[0-9A-Za-z\-_]{22}\.[0-9A-Za-z\-_]{43}'),
     'mailchimp_api': re.compile(r'[a-f0-9]{32}-us\d{1,2}'),
     'mailgun_api': re.compile(r'key-[0-9a-zA-Z]{32}'),
@@ -103,19 +107,20 @@ COMPILED_API_PATTERNS = {
     'pypi_token': re.compile(r'pypi-[a-zA-Z0-9_-]{50,}'),
     'rubygems_token': re.compile(r'rubygems_[a-f0-9]{48}'),
 
-    # ngrok
+    # ngrok (only specific prefix variant; generic authtoken removed)
     'ngrok_api_key': re.compile(r'ngrok-[a-zA-Z0-9]{24,}'),
-    'ngrok_authtoken': re.compile(r'[0-9a-zA-Z]{24}_[0-9a-zA-Z]{24,}'),
+
+    # Database / Backend Services
+    'supabase_service_key': re.compile(r'sbp_[a-f0-9]{40}'),
+    'databricks_token': re.compile(r'dapi[a-fA-F0-9]{32}'),
+    'cloudinary_url': re.compile(r'cloudinary://[0-9]+:[A-Za-z0-9_-]+@[a-z0-9]+'),
 
     # Other Services
-    'heroku_api': re.compile(r'[h|H][e|E][r|R][o|O][k|K][u|U].*[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}'),
+    'heroku_api': re.compile(r'(?i)heroku.{0,30}[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'),
     'jwt_token': re.compile(r'eyJ[A-Za-z0-9-_=]+\.eyJ[A-Za-z0-9-_=]+\.[A-Za-z0-9-_.+/=]+'),
-    'basic_auth': re.compile(r'Basic [A-Za-z0-9+/=]{20,}'),
-    'bearer_token': re.compile(r'Bearer [A-Za-z0-9_-]{20,}'),
-    'algolia_api': re.compile(r'[a-f0-9]{32}'),
     'firebase_api': re.compile(r'AAAA[a-zA-Z0-9_-]{7}:[a-zA-Z0-9_-]{140}'),
     'sentry_dsn': re.compile(r'https://[a-f0-9]{32}@[a-z0-9]+\.ingest\.sentry\.io/[0-9]+'),
-    'datadog_api': re.compile(r'[a-f0-9]{32}'),
+    # algolia/datadog/cohere/linode/vultr removed - patterns too generic (match MD5/SHA256/any hex)
 }
 
 # AWS Secret Key pattern (needs context)
@@ -144,7 +149,7 @@ COMPILED_HASH_PATTERNS = {
     'sha256_crypt_hash': re.compile(r'\$5\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{43}'),  # SHA-256 crypt
     'md5_crypt_hash': re.compile(r'\$1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}'),  # MD5 crypt (older systems)
     'bcrypt_hash': re.compile(r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}'),  # bcrypt (Blowfish crypt)
-    'des_crypt_hash': re.compile(r'\b[./A-Za-z0-9]{13}\b'),  # DES crypt (very old, 13 chars)
+    # des_crypt_hash removed: pattern \b[./A-Za-z0-9]{13}\b matches any 13-char word (false positives)
 
     # Modern password hashes
     'argon2_hash': re.compile(r'\$argon2(i|d|id)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+'),
@@ -153,7 +158,7 @@ COMPILED_HASH_PATTERNS = {
 
     # Database hashes
     'mysql_hash': re.compile(r'\*[A-F0-9]{40}'),
-    'mysql_old_hash': re.compile(r'\b[A-Fa-f0-9]{16}\b'),  # Old MySQL (pre-4.1)
+    # mysql_old_hash removed: 16 hex chars appear too frequently in normal content
     'mssql_hash': re.compile(r'0x0100[A-Fa-f0-9]{88}'),  # MSSQL 2005+
     'postgres_md5_hash': re.compile(r'md5[a-f0-9]{32}'),  # PostgreSQL MD5
 
@@ -199,20 +204,10 @@ CRITICAL_VULNS = {
         {'version_range': ['2.4.0', '2.4.52'], 'cve': 'CVE-2022-22720', 'severity': 'CRITICAL', 'description': 'HTTP request smuggling'},
         {'version_range': ['2.4.0', '2.4.53'], 'cve': 'CVE-2022-31813', 'severity': 'CRITICAL', 'description': 'mod_proxy X-Forwarded-For header bypass'},
 
-        # High severity
-        {'version_range': ['2.2.0', '2.2.34'], 'cve': 'CVE-2017-15710', 'severity': 'HIGH', 'description': 'Out of bounds write in mod_authnz_ldap'},
-        {'version_range': ['2.4.0', '2.4.29'], 'cve': 'CVE-2017-9788', 'severity': 'HIGH', 'description': 'Uninitialized memory reflection'},
-        {'version_range': ['2.4.0', '2.4.37'], 'cve': 'CVE-2018-17199', 'severity': 'HIGH', 'description': 'mod_session session fixation'},
+        # High severity (RCE, memory corruption, or meaningful auth bypass only)
         {'version_range': ['2.4.0', '2.4.41'], 'cve': 'CVE-2019-10097', 'severity': 'HIGH', 'description': 'mod_http2 memory corruption'},
-        {'version_range': ['2.4.20', '2.4.43'], 'cve': 'CVE-2020-9490', 'severity': 'HIGH', 'description': 'HTTP/2 push crash'},
         {'version_range': ['2.4.0', '2.4.51'], 'cve': 'CVE-2021-44790', 'severity': 'HIGH', 'description': 'mod_lua buffer overflow'},
-        {'version_range': ['2.4.0', '2.4.54'], 'cve': 'CVE-2022-28615', 'severity': 'HIGH', 'description': 'Read beyond bounds via ap_rwrite()'},
         {'version_range': ['2.4.0', '2.4.55'], 'cve': 'CVE-2023-25690', 'severity': 'HIGH', 'description': 'HTTP request splitting'},
-        {'version_range': ['2.4.0', '2.4.58'], 'cve': 'CVE-2023-45802', 'severity': 'HIGH', 'description': 'HTTP/2 stream memory exhaustion'},
-
-        # Medium severity (still important)
-        {'version_range': ['2.4.0', '2.4.49'], 'cve': 'CVE-2021-34798', 'severity': 'MEDIUM', 'description': 'NULL pointer dereference'},
-        {'version_range': ['2.4.0', '2.4.51'], 'cve': 'CVE-2021-44224', 'severity': 'MEDIUM', 'description': 'SSRF in mod_proxy'},
     ],
     'nginx': [
         # Critical
@@ -220,15 +215,9 @@ CRITICAL_VULNS = {
         {'version_range': ['1.1.3', '1.23.2'], 'cve': 'CVE-2022-41741', 'severity': 'CRITICAL', 'description': 'mp4 module memory corruption'},
         {'version_range': ['1.1.3', '1.23.2'], 'cve': 'CVE-2022-41742', 'severity': 'CRITICAL', 'description': 'mp4 module memory disclosure'},
 
-        # High severity
+        # High severity (memory corruption / request smuggling exploitable in attack chains)
         {'version_range': ['0.5.6', '1.13.2'], 'cve': 'CVE-2017-7529', 'severity': 'HIGH', 'description': 'Integer overflow in range filter'},
-        {'version_range': ['1.3.9', '1.4.0'], 'cve': 'CVE-2013-4547', 'severity': 'HIGH', 'description': 'HTTP request smuggling'},
         {'version_range': ['0.1.0', '1.5.11'], 'cve': 'CVE-2014-0133', 'severity': 'HIGH', 'description': 'SPDY heap buffer overflow'},
-        {'version_range': ['1.0.7', '1.21.0'], 'cve': 'CVE-2021-3618', 'severity': 'HIGH', 'description': 'ALPACA attack TLS exploit'},
-        {'version_range': ['0.7.52', '1.22.0'], 'cve': 'CVE-2019-20372', 'severity': 'HIGH', 'description': 'HTTP request smuggling via error pages'},
-
-        # Medium severity
-        {'version_range': ['1.9.5', '1.19.9'], 'cve': 'CVE-2021-23019', 'severity': 'MEDIUM', 'description': 'HTTP/2 excessive CPU usage'},
     ],
     'iis': [
         # Critical RCE
@@ -242,9 +231,6 @@ CRITICAL_VULNS = {
         {'version_range': ['7.0', '10.0'], 'cve': 'CVE-2019-1372', 'severity': 'HIGH', 'description': 'Azure App Service RCE'},
         {'version_range': ['7.5', '10.0'], 'cve': 'CVE-2018-8476', 'severity': 'HIGH', 'description': 'FTP Service RCE'},
         {'version_range': ['6.0', '8.5'], 'cve': 'CVE-2014-4078', 'severity': 'HIGH', 'description': 'Directory traversal bypass'},
-
-        # Medium severity
-        {'version_range': ['7.0', '10.0'], 'cve': 'CVE-2019-0941', 'severity': 'MEDIUM', 'description': 'IIS Denial of Service'},
     ],
     'lighttpd': [
         # High severity
@@ -253,8 +239,6 @@ CRITICAL_VULNS = {
         {'version_range': ['1.4.0', '1.4.66'], 'cve': 'CVE-2022-22707', 'severity': 'HIGH', 'description': 'Heap use-after-free'},
         {'version_range': ['1.4.0', '1.4.67'], 'cve': 'CVE-2022-37797', 'severity': 'HIGH', 'description': 'NULL pointer dereference in mod_wstunnel'},
 
-        # Medium severity
-        {'version_range': ['1.4.0', '1.4.51'], 'cve': 'CVE-2019-11072', 'severity': 'MEDIUM', 'description': 'HTTP/2 memory corruption'},
     ],
     'tomcat': [
         # Critical RCE
@@ -273,33 +257,19 @@ CRITICAL_VULNS = {
         {'version_range': ['8.5.0', '8.5.78'], 'cve': 'CVE-2022-23181', 'severity': 'HIGH', 'description': 'Time-of-check time-of-use file upload'},
         {'version_range': ['9.0.0', '9.0.62'], 'cve': 'CVE-2022-23181', 'severity': 'HIGH', 'description': 'Time-of-check time-of-use file upload'},
         {'version_range': ['10.0.0', '10.0.20'], 'cve': 'CVE-2022-23181', 'severity': 'HIGH', 'description': 'Time-of-check time-of-use file upload'},
-        {'version_range': ['8.5.0', '8.5.81'], 'cve': 'CVE-2022-34305', 'severity': 'HIGH', 'description': 'XSS in examples web application'},
-        {'version_range': ['9.0.0', '9.0.64'], 'cve': 'CVE-2022-34305', 'severity': 'HIGH', 'description': 'XSS in examples web application'},
-        {'version_range': ['10.0.0', '10.0.22'], 'cve': 'CVE-2022-34305', 'severity': 'HIGH', 'description': 'XSS in examples web application'},
-        {'version_range': ['8.5.0', '8.5.84'], 'cve': 'CVE-2023-24998', 'severity': 'HIGH', 'description': 'DoS via file upload'},
-        {'version_range': ['9.0.0', '9.0.70'], 'cve': 'CVE-2023-24998', 'severity': 'HIGH', 'description': 'DoS via file upload'},
-        {'version_range': ['10.1.0', '10.1.4'], 'cve': 'CVE-2023-24998', 'severity': 'HIGH', 'description': 'DoS via file upload'},
-        {'version_range': ['11.0.0', '11.0.0'], 'cve': 'CVE-2024-21733', 'severity': 'HIGH', 'description': 'Information disclosure via error message'},
+        # 2025
+        {'version_range': ['11.0.0', '11.0.2'], 'cve': 'CVE-2025-24813', 'severity': 'CRITICAL', 'description': 'Partial PUT RCE - unauthenticated remote code execution'},
+        {'version_range': ['10.1.0', '10.1.34'], 'cve': 'CVE-2025-24813', 'severity': 'CRITICAL', 'description': 'Partial PUT RCE - unauthenticated remote code execution'},
+        {'version_range': ['9.0.0', '9.0.98'], 'cve': 'CVE-2025-24813', 'severity': 'CRITICAL', 'description': 'Partial PUT RCE - unauthenticated remote code execution'},
     ],
     'jetty': [
-        # Critical
-        {'version_range': ['9.4.0', '9.4.43'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding'},
-        {'version_range': ['10.0.0', '10.0.6'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding'},
-        {'version_range': ['11.0.0', '11.0.6'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding'},
-
-        # High severity
-        {'version_range': ['9.4.0', '9.4.40'], 'cve': 'CVE-2021-28165', 'severity': 'HIGH', 'description': 'SSL/TLS connection CPU exhaustion'},
-        {'version_range': ['9.4.0', '9.4.51'], 'cve': 'CVE-2023-26048', 'severity': 'HIGH', 'description': 'Multipart request memory exhaustion'},
-        {'version_range': ['9.4.0', '9.4.51'], 'cve': 'CVE-2023-26049', 'severity': 'HIGH', 'description': 'Cookie parser OOM'},
-        {'version_range': ['10.0.0', '10.0.14'], 'cve': 'CVE-2023-26048', 'severity': 'HIGH', 'description': 'Multipart request memory exhaustion'},
-        {'version_range': ['11.0.0', '11.0.14'], 'cve': 'CVE-2023-26048', 'severity': 'HIGH', 'description': 'Multipart request memory exhaustion'},
+        # Critical (path traversal / auth bypass only)
+        {'version_range': ['9.4.0', '9.4.43'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding (auth bypass)'},
+        {'version_range': ['10.0.0', '10.0.6'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding (auth bypass)'},
+        {'version_range': ['11.0.0', '11.0.6'], 'cve': 'CVE-2021-34429', 'severity': 'CRITICAL', 'description': 'Ambiguous URI path encoding (auth bypass)'},
+        # DoS-only CVEs (26048, 26049, 28165) removed
     ],
-    'caddy': [
-        # High severity
-        {'version_range': ['2.0.0', '2.4.5'], 'cve': 'CVE-2021-42233', 'severity': 'HIGH', 'description': 'Open redirect vulnerability'},
-        {'version_range': ['2.0.0', '2.5.0'], 'cve': 'CVE-2022-28923', 'severity': 'HIGH', 'description': 'Host header injection'},
-        {'version_range': ['2.0.0', '2.6.2'], 'cve': 'CVE-2022-41924', 'severity': 'HIGH', 'description': 'Request smuggling'},
-    ],
+    # caddy removed: rarely encountered in wild, no RCE/LFI CVEs available
     'openresty': [
         # High severity (inherits many nginx CVEs)
         {'version_range': ['1.15.0', '1.19.3'], 'cve': 'CVE-2021-23017', 'severity': 'CRITICAL', 'description': 'DNS resolver off-by-one (nginx)'},
@@ -348,12 +318,47 @@ CRITICAL_VULNS = {
         {'version_range': ['4.0.0', '7.5.0'], 'cve': 'CVE-2015-7501', 'severity': 'HIGH', 'description': 'Apache Commons deserialization'},
     ],
     'coldfusion': [
-        # Critical
         {'version_range': ['2018.0', '2018.16'], 'cve': 'CVE-2023-26360', 'severity': 'CRITICAL', 'description': 'Access control bypass RCE'},
         {'version_range': ['2021.0', '2021.6'], 'cve': 'CVE-2023-26360', 'severity': 'CRITICAL', 'description': 'Access control bypass RCE'},
         {'version_range': ['2018.0', '2018.17'], 'cve': 'CVE-2023-29300', 'severity': 'CRITICAL', 'description': 'Deserialization RCE'},
         {'version_range': ['2021.0', '2021.7'], 'cve': 'CVE-2023-29300', 'severity': 'CRITICAL', 'description': 'Deserialization RCE'},
         {'version_range': ['2023.0', '2023.1'], 'cve': 'CVE-2023-29300', 'severity': 'CRITICAL', 'description': 'Deserialization RCE'},
+        {'version_range': ['2023.0', '2023.6'], 'cve': 'CVE-2024-53961', 'severity': 'CRITICAL', 'description': 'Path traversal arbitrary file read'},
+        {'version_range': ['2021.0', '2021.13'], 'cve': 'CVE-2024-53961', 'severity': 'CRITICAL', 'description': 'Path traversal arbitrary file read'},
+    ],
+    # ---- 2024/2025 web application CVEs detectable via active probe ----
+    # Detection happens in check_cve_active_probes(); version ranges here
+    # are used only when a Server header reveals the product version.
+    'ivanti_connect_secure': [
+        {'version_range': ['22.0.0', '22.7.2'], 'cve': 'CVE-2024-21887', 'severity': 'CRITICAL', 'description': 'Command injection RCE (no auth) in web component'},
+        {'version_range': ['22.0.0', '22.7.2'], 'cve': 'CVE-2024-21893', 'severity': 'CRITICAL', 'description': 'SSRF in SAML component (auth bypass)'},
+        {'version_range': ['22.0.0', '22.7.3'], 'cve': 'CVE-2025-0282', 'severity': 'CRITICAL', 'description': 'Stack buffer overflow RCE (no auth)'},
+    ],
+    'panos': [
+        {'version_range': ['10.2.0', '10.2.9'], 'cve': 'CVE-2024-0012', 'severity': 'CRITICAL', 'description': 'Auth bypass in management web interface'},
+        {'version_range': ['11.0.0', '11.0.4'], 'cve': 'CVE-2024-0012', 'severity': 'CRITICAL', 'description': 'Auth bypass in management web interface'},
+        {'version_range': ['11.1.0', '11.1.4'], 'cve': 'CVE-2024-0012', 'severity': 'CRITICAL', 'description': 'Auth bypass in management web interface'},
+        {'version_range': ['10.2.0', '10.2.9'], 'cve': 'CVE-2024-9474', 'severity': 'HIGH', 'description': 'Privilege escalation via web interface'},
+    ],
+    'ofbiz': [
+        {'version_range': ['18.12.0', '18.12.14'], 'cve': 'CVE-2024-38856', 'severity': 'CRITICAL', 'description': 'Unauthenticated RCE via override view'},
+        {'version_range': ['18.12.0', '18.12.15'], 'cve': 'CVE-2024-45195', 'severity': 'CRITICAL', 'description': 'Auth bypass via direct request to view'},
+    ],
+    'jenkins': [
+        {'version_range': ['2.0', '2.441'], 'cve': 'CVE-2024-23897', 'severity': 'CRITICAL', 'description': 'CLI arbitrary file read via @-notation'},
+        {'version_range': ['2.0', '2.470'], 'cve': 'CVE-2024-43044', 'severity': 'CRITICAL', 'description': 'Agent-to-controller arbitrary file read'},
+    ],
+    'confluence': [
+        {'version_range': ['8.0.0', '8.9.3'], 'cve': 'CVE-2024-21683', 'severity': 'CRITICAL', 'description': 'RCE via macro execution (authenticated)'},
+        {'version_range': ['8.0.0', '8.5.8'], 'cve': 'CVE-2024-21684', 'severity': 'HIGH', 'description': 'Reflected XSS via page title'},
+    ],
+    'crushftp': [
+        {'version_range': ['10.0.0', '10.7.0'], 'cve': 'CVE-2024-4040', 'severity': 'CRITICAL', 'description': 'VFS escape / unauthenticated file read'},
+        {'version_range': ['11.0.0', '11.1.0'], 'cve': 'CVE-2024-4040', 'severity': 'CRITICAL', 'description': 'VFS escape / unauthenticated file read'},
+    ],
+    'nextjs': [
+        # No useful version in Server header; detection via active probe only
+        {'version_range': ['13.0.0', '14.2.24'], 'cve': 'CVE-2025-29927', 'severity': 'CRITICAL', 'description': 'Middleware authorization bypass via x-middleware-subrequest header'},
     ],
 }
 
@@ -494,8 +499,6 @@ def check_vulnerabilities(server_header: str) -> List[Dict[str, str]]:
         server_type = 'tomcat'
     elif 'jetty' in server_lower:
         server_type = 'jetty'
-    elif 'caddy' in server_lower:
-        server_type = 'caddy'
     elif 'openresty' in server_lower:
         server_type = 'openresty'
     elif 'haproxy' in server_lower:
@@ -552,27 +555,40 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
         if not any(filename.lower().endswith(ext) for ext in text_extensions):
             return None
 
-        # Skip files that are unlikely to contain real secrets (generated/lock files)
+        # Skip files that are unlikely to contain real secrets
         skip_files = [
-            'package-lock.json',
-            'yarn.lock',
-            'pnpm-lock.yaml',
-            'composer.lock',
-            'Gemfile.lock',
-            'Cargo.lock',
-            'poetry.lock',
-            'Pipfile.lock',
-            'packages.lock.json',
-            'npm-shrinkwrap.json',
-            '.min.js',
-            '.bundle.js',
-            'vendor.js',
-            'vendors.js',
-            'chunk-vendors.js',
+            'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'composer.lock',
+            'Gemfile.lock', 'Cargo.lock', 'poetry.lock', 'Pipfile.lock',
+            'packages.lock.json', 'npm-shrinkwrap.json',
+            '.min.js', '.bundle.js', 'vendor.js', 'vendors.js', 'chunk-vendors.js',
+        ]
+
+        # Skip documentation and license files - these generate many false positives
+        skip_filenames_exact = [
+            'license', 'license.txt', 'license.md', 'licence', 'licence.txt',
+            'copying', 'copyright', 'authors', 'contributors',
+            'readme', 'readme.txt', 'readme.md', 'readme.rst',
+            'changelog', 'changelog.md', 'changelog.txt', 'changes',
+            'history', 'history.md', 'contributing', 'contributing.md',
         ]
 
         filename_lower = filename.lower()
         if any(skip_file in filename_lower for skip_file in skip_files):
+            return None
+
+        # Check exact filename matches (strip path)
+        basename = filename_lower.split('/')[-1]
+        if basename in skip_filenames_exact:
+            return None
+
+        # Skip files in sample/demo/test paths
+        url_lower = url.lower()
+        skip_url_segments = [
+            '/sample/', '/samples/', '/example/', '/examples/',
+            '/demo/', '/demos/', '/test/', '/tests/', '/fixture/', '/fixtures/',
+            '/mock/', '/mocks/', '/stub/', '/stubs/', '/doc/', '/docs/',
+        ]
+        if any(seg in url_lower for seg in skip_url_segments):
             return None
 
         # Skip large files to avoid memory issues
@@ -609,17 +625,33 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
                 'source_url': url
             })
 
+        # Patterns that are only meaningful in clearly sensitive file contexts
+        # (avoid reporting JWT/bearer tokens found in arbitrary JS/HTML)
+        sensitive_context_only = {'jwt_token', 'basic_auth', 'bearer_token'}
+        sensitive_filename_indicators = [
+            '.env', 'config', 'secret', 'credential', 'password', 'passwd',
+            'token', 'auth', 'key', '.htpasswd', 'shadow'
+        ]
+        is_sensitive_file = any(ind in filename_lower for ind in sensitive_filename_indicators)
+
         # Scan using all pre-compiled API patterns
         for key_type, compiled_pattern in COMPILED_API_PATTERNS.items():
+            # Skip context-sensitive patterns unless file looks like a secrets file
+            if key_type in sensitive_context_only and not is_sensitive_file:
+                continue
+
             matches = compiled_pattern.findall(content)
             for match in matches:
                 # Handle tuple matches from patterns with groups
                 value = match[0] if isinstance(match, tuple) else match
 
                 # Additional validation for certain key types
-                if key_type == 'jwt_token':
-                    if len(value) < 50:
-                        continue
+                if key_type == 'jwt_token' and len(value) < 50:
+                    continue
+
+                # facebook_access_token (EAA...) requires minimum length to reduce FP
+                if key_type == 'facebook_access_token' and len(value) < 50:
+                    continue
 
                 findings.append({
                     'type': key_type,
@@ -916,8 +948,13 @@ TESTABLE_API_KEY_TYPES = {
     'stripe_live_key': 'stripe',
     'github_token': 'github',
     'github_oauth': 'github',
+    'github_fine_grained': 'github',
     'huggingface_token': 'huggingface',
     'sendgrid_api': 'sendgrid',
+    'gitlab_pat': 'gitlab',
+    'gitlab_ci_token': 'gitlab',
+    'groq_api_key': 'groq',
+    'cloudflare_token': 'cloudflare',
 }
 
 
@@ -1479,7 +1516,10 @@ def take_screenshot(url: str):
         print(f"[ERROR] Screenshot failed for {url}: {e}")
         return None, None
 
-def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerabilities: List[Dict[str, str]] = None, screenshot_path: str = None):
+def send_discord_notification(findings: List[Dict[str, Any]], url: str,
+                              vulnerabilities: List[Dict[str, str]] = None,
+                              active_probe_findings: List[Dict[str, Any]] = None,
+                              screenshot_path: str = None):
     if not DISCORD_WEBHOOK_URL:
         print("[INFO] Discord webhook not configured")
         return
@@ -1495,10 +1535,25 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str, vulnerab
     if vulnerabilities:
         vuln_text = "\n".join([f"**[{v['severity']}]** {v['cve']}: {v['description']}" for v in vulnerabilities])
         embed["fields"].append({
-            "name": "VULNERABILITIES DETECTED",
-            "value": vuln_text,
+            "name": "VULNERABILITIES DETECTED (version-based)",
+            "value": vuln_text[:1024],
             "inline": False
         })
+
+    if active_probe_findings:
+        confirmed = [f for f in active_probe_findings if f.get('confirmed')]
+        likely = [f for f in active_probe_findings if not f.get('confirmed')]
+        probe_lines = []
+        for f in confirmed:
+            probe_lines.append(f"✅ **[{f['severity']}]** {f['cve']}: {f['description']}")
+        for f in likely[:5]:
+            probe_lines.append(f"⚠️ **[{f['severity']}]** {f['cve']}: {f['description']}")
+        if probe_lines:
+            embed["fields"].append({
+                "name": f"ACTIVE PROBE FINDINGS ({len(active_probe_findings)})",
+                "value": "\n".join(probe_lines)[:1024],
+                "inline": False
+            })
 
     # Collect API keys/secrets from findings
     all_secrets = []
@@ -1680,9 +1735,22 @@ class DeepWebScanner:
                     return None
             
             server = response.headers.get('Server', 'Unknown')
-            
+
             vulns = check_vulnerabilities(server)
-            
+
+            # Active CVE probes (product fingerprinting + targeted requests)
+            active_findings = run_active_probes(
+                url,
+                server_header=server,
+                page_title=title_text,
+                page_body=response.text[:4000],
+            )
+            if active_findings:
+                print(f"[PROBE] {url} - {len(active_findings)} active probe finding(s)")
+                for af in active_findings:
+                    status = 'CONFIRMED' if af.get('confirmed') else 'LIKELY'
+                    print(f"        [{af['severity']}][{status}] {af['cve']}: {af['description']}")
+
             has_login = len(soup.find_all(attrs={'type': 'password'})) > 0
 
             # Determine category based on findings
@@ -1691,7 +1759,7 @@ class DeepWebScanner:
                 category = 'directory_listing'
             elif has_login:
                 category = 'login_page'
-            elif vulns:
+            elif vulns or active_findings:
                 category = 'vulnerable_service'
 
             result = {
@@ -1706,6 +1774,7 @@ class DeepWebScanner:
                 'is_directory_listing': False,
                 'status_code': response.status_code,
                 'vulnerabilities': vulns,
+                'active_probe_findings': active_findings,
                 'category': category
             }
 
@@ -1798,14 +1867,17 @@ class DeepWebScanner:
 
                 # Send Discord notification with screenshot
                 if findings:
-                    send_discord_notification(findings, url, vulns, screenshot_path=screenshot_path)
+                    send_discord_notification(findings, url, vulns,
+                                              active_probe_findings=active_findings,
+                                              screenshot_path=screenshot_path)
 
                 self.stats['directory_listings'] += 1
 
             has_vulns = len(vulns) > 0
+            has_active_findings = len(active_findings) > 0
             has_login = result['has_login']
             has_git = result.get('has_git_exposure', False)
-            is_interesting = has_vulns or has_login or is_dir_listing or has_git
+            is_interesting = has_vulns or has_active_findings or has_login or is_dir_listing or has_git
 
             if not is_interesting:
                 return None
@@ -2019,6 +2091,15 @@ class AsyncDeepWebScanner:
 
                 server = response.headers.get('Server', 'Unknown')
                 vulns = check_vulnerabilities(server)
+
+                # Active CVE probes (run in thread pool to avoid blocking async loop)
+                loop = asyncio.get_event_loop()
+                active_findings = await loop.run_in_executor(
+                    None, run_active_probes, url, server, title_text, content[:4000]
+                )
+                if active_findings:
+                    print(f"[PROBE] {url} - {len(active_findings)} active probe finding(s)")
+
                 has_login = len(soup.find_all(attrs={'type': 'password'})) > 0
 
                 # Check for directory listing
@@ -2036,7 +2117,7 @@ class AsyncDeepWebScanner:
                     category = 'directory_listing'
                 elif has_login:
                     category = 'login_page'
-                elif vulns:
+                elif vulns or active_findings:
                     category = 'vulnerable_service'
 
                 result = {
@@ -2051,6 +2132,7 @@ class AsyncDeepWebScanner:
                     'is_directory_listing': is_dir_listing,
                     'status_code': response.status,
                     'vulnerabilities': vulns,
+                    'active_probe_findings': active_findings,
                     'category': category
                 }
 
@@ -2112,13 +2194,16 @@ class AsyncDeepWebScanner:
 
                     # Send Discord notification with screenshot
                     if findings:
-                        send_discord_notification(findings, url, vulns, screenshot_path=screenshot_path)
+                        send_discord_notification(findings, url, vulns,
+                                                  active_probe_findings=active_findings,
+                                                  screenshot_path=screenshot_path)
 
                 # Determine if interesting
                 has_vulns = len(vulns) > 0
+                has_active_findings = len(active_findings) > 0
                 has_git = result.get('has_git_exposure', False)
                 has_findings = result.get('findings_count', 0) > 0
-                is_interesting = has_vulns or has_login or is_dir_listing or has_git or has_findings
+                is_interesting = has_vulns or has_active_findings or has_login or is_dir_listing or has_git or has_findings
 
                 if not is_interesting:
                     return None
