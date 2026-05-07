@@ -1516,6 +1516,58 @@ def take_screenshot(url: str):
         print(f"[ERROR] Screenshot failed for {url}: {e}")
         return None, None
 
+def send_discord_vuln_alert(url: str, server: str,
+                            confirmed: List[Dict[str, Any]],
+                            all_probes: List[Dict[str, Any]]):
+    """Fires immediately when active probes confirm a vulnerability – no directory listing required."""
+    if not DISCORD_WEBHOOK_URL:
+        return
+
+    severities = [f['severity'] for f in confirmed]
+    top_severity = 'CRITICAL' if 'CRITICAL' in severities else 'HIGH'
+    color = 0xFF0000 if top_severity == 'CRITICAL' else 0xFF6600
+
+    confirmed_lines = []
+    for f in confirmed:
+        line = f"✅ **[{f['severity']}]** `{f['cve']}` – {f['description']}"
+        if f.get('probe_url'):
+            line += f"\n   └ [Proof URL]({f['probe_url']})"
+        confirmed_lines.append(line)
+
+    likely = [f for f in all_probes if not f.get('confirmed')]
+    likely_text = "\n".join(
+        f"⚠️ `{f['cve']}` – {f['description']}" for f in likely[:5]
+    ) if likely else None
+
+    embed = {
+        "title": f"🚨 CONFIRMED VULNERABILITY – {top_severity}",
+        "description": f"**Target:** {url}\n**Server:** {server}",
+        "color": color,
+        "timestamp": datetime.utcnow().isoformat(),
+        "fields": [
+            {
+                "name": f"✅ Confirmed ({len(confirmed)})",
+                "value": "\n".join(confirmed_lines)[:1024],
+                "inline": False,
+            }
+        ]
+    }
+    if likely_text:
+        embed["fields"].append({
+            "name": f"⚠️ Also Detected (fingerprint only, {len(likely)})",
+            "value": likely_text[:512],
+            "inline": False,
+        })
+
+    try:
+        requests.post(DISCORD_WEBHOOK_URL,
+                      json={"username": "Deep Web Scanner", "embeds": [embed]},
+                      timeout=10)
+        print(f"[DISCORD] Vuln alert sent for {url}")
+    except Exception as e:
+        print(f"[ERROR] Discord vuln alert failed: {e}")
+
+
 def send_discord_notification(findings: List[Dict[str, Any]], url: str,
                               vulnerabilities: List[Dict[str, str]] = None,
                               active_probe_findings: List[Dict[str, Any]] = None,
@@ -1750,6 +1802,9 @@ class DeepWebScanner:
                 for af in active_findings:
                     status = 'CONFIRMED' if af.get('confirmed') else 'LIKELY'
                     print(f"        [{af['severity']}][{status}] {af['cve']}: {af['description']}")
+                confirmed_findings = [f for f in active_findings if f.get('confirmed')]
+                if confirmed_findings:
+                    send_discord_vuln_alert(url, server, confirmed_findings, active_findings)
 
             has_login = len(soup.find_all(attrs={'type': 'password'})) > 0
 
@@ -2099,6 +2154,9 @@ class AsyncDeepWebScanner:
                 )
                 if active_findings:
                     print(f"[PROBE] {url} - {len(active_findings)} active probe finding(s)")
+                    confirmed_findings = [f for f in active_findings if f.get('confirmed')]
+                    if confirmed_findings:
+                        send_discord_vuln_alert(url, server, confirmed_findings, active_findings)
 
                 has_login = len(soup.find_all(attrs={'type': 'password'})) > 0
 

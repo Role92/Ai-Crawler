@@ -45,14 +45,32 @@ const DeepWebScanner = () => {
     currentIpRange: null,
     currentIp: null
   });
-  const [config, setConfig] = useState({
+  const DEFAULT_CONFIG = {
     ipRange: '',
     useFile: true,
     inputFile: '/app/input/ip_ranges.txt',
     ports: '80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070, 8081, 8181, 5001, 8880, 9080, 9090, 4433, 8082, 8083, 8084, 8085, 8086, 8087, 8088, 8089, 8090, 8091, 3001, 3030, 4000, 4200, 4443, 5050, 5500, 6000, 6080, 9443',
     threads: 1400,
     testCredentials: false
-  });
+  };
+
+  const loadSavedConfig = () => {
+    try {
+      const saved = localStorage.getItem('scannerConfig');
+      if (saved) return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+    } catch {}
+    return DEFAULT_CONFIG;
+  };
+
+  const [config, setConfig] = useState(loadSavedConfig);
+
+  const updateConfig = (updates) => {
+    setConfig(prev => {
+      const next = { ...prev, ...updates };
+      try { localStorage.setItem('scannerConfig', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const [filterText, setFilterText] = useState('');
   const [selectedResult, setSelectedResult] = useState(null);
   const [activeFilters, setActiveFilters] = useState({
@@ -548,7 +566,7 @@ const DeepWebScanner = () => {
               <input
                 type="checkbox"
                 checked={config.useFile}
-                onChange={(e) => setConfig({...config, useFile: e.target.checked})}
+                onChange={(e) => updateConfig({useFile: e.target.checked})}
                 className="w-5 h-5"
                 disabled={scanning}
               />
@@ -563,7 +581,7 @@ const DeepWebScanner = () => {
                 <input
                   type="text"
                   value={config.inputFile}
-                  onChange={(e) => setConfig({...config, inputFile: e.target.value})}
+                  onChange={(e) => updateConfig({inputFile: e.target.value})}
                   className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                   disabled={scanning}
                 />
@@ -577,7 +595,7 @@ const DeepWebScanner = () => {
                 <input
                   type="text"
                   value={config.ipRange}
-                  onChange={(e) => setConfig({...config, ipRange: e.target.value})}
+                  onChange={(e) => updateConfig({ipRange: e.target.value})}
                   className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                   placeholder="192.168.1.0-192.168.1.255 or 10.0.0.0/24"
                   disabled={scanning}
@@ -590,7 +608,7 @@ const DeepWebScanner = () => {
               <input
                 type="text"
                 value={config.ports}
-                onChange={(e) => setConfig({...config, ports: e.target.value})}
+                onChange={(e) => updateConfig({ports: e.target.value})}
                 className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 disabled={scanning}
               />
@@ -600,7 +618,7 @@ const DeepWebScanner = () => {
               <input
                 type="number"
                 value={config.threads}
-                onChange={(e) => setConfig({...config, threads: parseInt(e.target.value)})}
+                onChange={(e) => updateConfig({threads: parseInt(e.target.value)})}
                 className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
                 disabled={scanning}
               />
@@ -631,10 +649,10 @@ const DeepWebScanner = () => {
                     );
 
                     if (confirmed) {
-                      setConfig({...config, testCredentials: true});
+                      updateConfig({testCredentials: true});
                     }
                   } else {
-                    setConfig({...config, testCredentials: false});
+                    updateConfig({testCredentials: false});
                   }
                 }}
                 className="w-5 h-5 text-yellow-500 bg-slate-900 border-yellow-600 rounded focus:ring-yellow-500 focus:ring-2"
