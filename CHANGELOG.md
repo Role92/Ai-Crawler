@@ -16,6 +16,9 @@ All notable changes to Deep Web Scanner are documented here.
 ### Fixed
 - **WP-DEBUG-LOG false positives** – probe now requires ≥ 2 PHP log patterns (`PHP Fatal/Warning/Notice`, `Stack trace:`, ` on line `, `wp-content/`, etc.) before confirming; a normal page returning HTTP 200 no longer triggers it
 - **Credentials page crash** (React error #310) – `CredentialsView` extracted as a proper top-level React component; hooks can no longer be called inside a render helper function
+- **Git exposure false positives** – fallback path checks now validate content against expected signatures per path (`[core]` + git keys for config; `ref: refs/heads/` or 40-char hex for HEAD; `DIRC` magic for index; hex-pair regex for logs; `# pack-refs` for packed-refs); a plain HTTP 200 with HTML content no longer triggers a git-exposure finding
+- **Vulns page restructured** – three distinct sections with headers: ✅ Confirmed Exploitable / ⚠️ Likely Vulnerable / 🔍 CVE Version Matches, each with host count badge; confirmed always rendered first
+- **Version stamp removed** from sidebar footer
 
 ---
 

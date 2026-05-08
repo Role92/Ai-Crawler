@@ -492,19 +492,79 @@ const DeepWebScanner = () => {
   };
 
   const renderVulnsView = () => {
-    const vulnResults = results.filter(r =>
-      (r.vulnerabilities && r.vulnerabilities.length > 0) ||
-      (r.active_probe_findings && r.active_probe_findings.length > 0)
+    const confirmedResults = results.filter(r =>
+      r.active_probe_findings && r.active_probe_findings.some(f => f.confirmed)
     );
-    const confirmedProbes = results.flatMap(r =>
-      (r.active_probe_findings || []).filter(f => f.confirmed).map(f => ({ ...f, source_url: r.url }))
+    const likelyResults = results.filter(r =>
+      (r.active_probe_findings && r.active_probe_findings.some(f => !f.confirmed)) &&
+      !(r.active_probe_findings && r.active_probe_findings.some(f => f.confirmed))
     );
-    const likelyProbes = results.flatMap(r =>
-      (r.active_probe_findings || []).filter(f => !f.confirmed).map(f => ({ ...f, source_url: r.url }))
+    const cveOnlyResults = results.filter(r =>
+      r.vulnerabilities && r.vulnerabilities.length > 0 &&
+      !(r.active_probe_findings && r.active_probe_findings.length > 0)
     );
-    const cveHits = results.flatMap(r =>
-      (r.vulnerabilities || []).map(v => ({ ...v, source_url: r.url }))
-    );
+
+    const totalConfirmed = results.flatMap(r => (r.active_probe_findings || []).filter(f => f.confirmed)).length;
+    const totalLikely   = results.flatMap(r => (r.active_probe_findings || []).filter(f => !f.confirmed)).length;
+    const totalCveHits  = results.flatMap(r => r.vulnerabilities || []).length;
+    const totalHosts    = confirmedResults.length + likelyResults.length + cveOnlyResults.length;
+
+    const VulnCard = ({ result }) => {
+      const confirmed = (result.active_probe_findings || []).filter(f => f.confirmed);
+      const likely    = (result.active_probe_findings || []).filter(f => !f.confirmed);
+      const cves      = result.vulnerabilities || [];
+      const isCrit    = [...confirmed, ...likely, ...cves].some(f => f.severity === 'CRITICAL');
+      return (
+        <div className={`rounded-xl border p-5 ${isCrit ? 'bg-red-950/30 border-red-500/40' : 'bg-orange-950/20 border-orange-500/30'}`}>
+          <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
+            <div>
+              <a href={result.url} target="_blank" rel="noopener noreferrer"
+                 className="text-blue-400 hover:text-blue-300 font-mono text-sm font-semibold">{result.url}</a>
+              <div className="text-slate-400 text-xs mt-0.5">{result.server} · {result.title}</div>
+            </div>
+            <div className="flex gap-2 flex-wrap">
+              {confirmed.length > 0 && <span className="bg-red-600/40 text-red-200 px-3 py-1 rounded-full text-xs font-bold border border-red-500/50">✅ {confirmed.length} Confirmed</span>}
+              {likely.length > 0    && <span className="bg-orange-600/30 text-orange-200 px-3 py-1 rounded-full text-xs font-bold border border-orange-500/40">⚠️ {likely.length} Likely</span>}
+              {cves.length > 0      && <span className="bg-purple-600/30 text-purple-200 px-3 py-1 rounded-full text-xs font-bold border border-purple-500/40">🔍 {cves.length} CVE</span>}
+            </div>
+          </div>
+          {confirmed.length > 0 && (
+            <div className="mb-3 space-y-1">
+              {confirmed.map((f, i) => (
+                <div key={i} className="bg-red-900/30 border border-red-600/40 rounded px-3 py-2 text-xs flex items-start gap-2">
+                  <span className="text-red-400 font-bold shrink-0">[{f.severity}]</span>
+                  <span className="text-yellow-300 font-mono shrink-0">{f.cve}</span>
+                  <span className="text-slate-300 flex-1">– {f.description}</span>
+                  {f.probe_url && <a href={f.probe_url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 shrink-0">[proof]</a>}
+                </div>
+              ))}
+            </div>
+          )}
+          {likely.length > 0 && (
+            <div className="mb-3 space-y-1">
+              {likely.map((f, i) => (
+                <div key={i} className="bg-orange-900/20 border border-orange-600/30 rounded px-3 py-2 text-xs flex items-start gap-2">
+                  <span className="text-orange-400 font-bold shrink-0">[{f.severity}]</span>
+                  <span className="text-yellow-300 font-mono shrink-0">{f.cve}</span>
+                  <span className="text-slate-300">– {f.description}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {cves.length > 0 && (
+            <div className="space-y-1">
+              {cves.map((v, i) => (
+                <div key={i} className="bg-purple-900/20 border border-purple-600/30 rounded px-3 py-2 text-xs flex items-start gap-2">
+                  <span className="text-purple-400 font-bold shrink-0">[{v.severity}]</span>
+                  <span className="text-yellow-300 font-mono shrink-0">{v.cve}</span>
+                  <span className="text-slate-300">– {v.description}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    };
 
     return (
       <div className="text-white p-6">
@@ -516,13 +576,12 @@ const DeepWebScanner = () => {
             <p className="text-slate-400">Active probe results and CVE version matches from the current scan</p>
           </div>
 
-          {/* Summary cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
             {[
-              { label: 'Affected Hosts', value: vulnResults.length, color: 'text-red-400' },
-              { label: 'Confirmed Exploitable', value: confirmedProbes.length, color: 'text-red-500' },
-              { label: 'Likely Vulnerable', value: likelyProbes.length, color: 'text-orange-400' },
-              { label: 'CVE Version Matches', value: cveHits.length, color: 'text-purple-400' },
+              { label: 'Affected Hosts', value: totalHosts, color: 'text-red-400' },
+              { label: 'Confirmed Exploitable', value: totalConfirmed, color: 'text-red-500' },
+              { label: 'Likely Vulnerable', value: totalLikely, color: 'text-orange-400' },
+              { label: 'CVE Version Matches', value: totalCveHits, color: 'text-purple-400' },
             ].map(card => (
               <div key={card.label} className="bg-slate-800 rounded-xl p-4 border border-slate-700">
                 <div className={`text-3xl font-bold ${card.color}`}>{card.value}</div>
@@ -531,101 +590,49 @@ const DeepWebScanner = () => {
             ))}
           </div>
 
-          {vulnResults.length === 0 ? (
+          {totalHosts === 0 ? (
             <div className="text-center py-20 text-slate-500">
               <div className="text-5xl mb-4">🛡️</div>
               <div className="text-xl">No vulnerability findings yet.</div>
               <div className="text-sm mt-2">Start a scan – active probes run automatically on each discovered host.</div>
             </div>
           ) : (
-            <div className="space-y-4">
-              {vulnResults.map((result, idx) => {
-                const confirmed = (result.active_probe_findings || []).filter(f => f.confirmed);
-                const likely = (result.active_probe_findings || []).filter(f => !f.confirmed);
-                const cves = result.vulnerabilities || [];
-                const maxSeverity = [...confirmed, ...likely, ...cves].some(f => f.severity === 'CRITICAL') ? 'CRITICAL' : 'HIGH';
-                return (
-                  <div key={idx} className={`rounded-xl border p-5 ${maxSeverity === 'CRITICAL' ? 'bg-red-950/30 border-red-500/40' : 'bg-orange-950/20 border-orange-500/30'}`}>
-                    <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                      <div>
-                        <a href={result.url} target="_blank" rel="noopener noreferrer"
-                           className="text-blue-400 hover:text-blue-300 font-mono text-sm font-semibold">
-                          {result.url}
-                        </a>
-                        <div className="text-slate-400 text-xs mt-1">
-                          {result.server} · {result.title}
-                        </div>
-                      </div>
-                      <div className="flex gap-2 flex-wrap">
-                        {confirmed.length > 0 && (
-                          <span className="bg-red-600/40 text-red-200 px-3 py-1 rounded-full text-xs font-bold border border-red-500/50">
-                            ✅ {confirmed.length} Confirmed
-                          </span>
-                        )}
-                        {likely.length > 0 && (
-                          <span className="bg-orange-600/30 text-orange-200 px-3 py-1 rounded-full text-xs font-bold border border-orange-500/40">
-                            ⚠️ {likely.length} Likely
-                          </span>
-                        )}
-                        {cves.length > 0 && (
-                          <span className="bg-purple-600/30 text-purple-200 px-3 py-1 rounded-full text-xs font-bold border border-purple-500/40">
-                            🔍 {cves.length} CVE Match
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {confirmed.length > 0 && (
-                      <div className="mb-3">
-                        <div className="text-xs text-red-400 font-semibold uppercase tracking-wide mb-2">✅ Confirmed via Active Probe</div>
-                        <div className="space-y-1">
-                          {confirmed.map((f, i) => (
-                            <div key={i} className="bg-red-900/30 border border-red-600/40 rounded px-3 py-2 text-xs flex items-start gap-2">
-                              <span className="text-red-400 font-bold shrink-0">[{f.severity}]</span>
-                              <span className="text-yellow-300 font-mono shrink-0">{f.cve}</span>
-                              <span className="text-slate-300">– {f.description}</span>
-                              {f.probe_url && (
-                                <a href={f.probe_url} target="_blank" rel="noopener noreferrer"
-                                   className="ml-auto text-blue-400 hover:text-blue-300 shrink-0">[proof]</a>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {likely.length > 0 && (
-                      <div className="mb-3">
-                        <div className="text-xs text-orange-400 font-semibold uppercase tracking-wide mb-2">⚠️ Likely Vulnerable (fingerprint match)</div>
-                        <div className="space-y-1">
-                          {likely.map((f, i) => (
-                            <div key={i} className="bg-orange-900/20 border border-orange-600/30 rounded px-3 py-2 text-xs flex items-start gap-2">
-                              <span className="text-orange-400 font-bold shrink-0">[{f.severity}]</span>
-                              <span className="text-yellow-300 font-mono shrink-0">{f.cve}</span>
-                              <span className="text-slate-300">– {f.description}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {cves.length > 0 && (
-                      <div>
-                        <div className="text-xs text-purple-400 font-semibold uppercase tracking-wide mb-2">🔍 CVE Version Match (Server header)</div>
-                        <div className="space-y-1">
-                          {cves.map((v, i) => (
-                            <div key={i} className="bg-purple-900/20 border border-purple-600/30 rounded px-3 py-2 text-xs flex items-start gap-2">
-                              <span className="text-purple-400 font-bold shrink-0">[{v.severity}]</span>
-                              <span className="text-yellow-300 font-mono shrink-0">{v.cve}</span>
-                              <span className="text-slate-300">– {v.description}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+            <div className="space-y-10">
+              {confirmedResults.length > 0 && (
+                <section>
+                  <h2 className="text-lg font-bold text-red-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                    <span>✅ Confirmed Exploitable</span>
+                    <span className="bg-red-600/30 text-red-200 px-2 py-0.5 rounded-full text-xs normal-case border border-red-500/40">{confirmedResults.length} host{confirmedResults.length !== 1 ? 's' : ''}</span>
+                  </h2>
+                  <div className="space-y-4">
+                    {confirmedResults.map((r, i) => <VulnCard key={i} result={r} />)}
                   </div>
-                );
-              })}
+                </section>
+              )}
+
+              {likelyResults.length > 0 && (
+                <section>
+                  <h2 className="text-lg font-bold text-orange-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                    <span>⚠️ Likely Vulnerable</span>
+                    <span className="bg-orange-600/30 text-orange-200 px-2 py-0.5 rounded-full text-xs normal-case border border-orange-500/40">{likelyResults.length} host{likelyResults.length !== 1 ? 's' : ''}</span>
+                  </h2>
+                  <div className="space-y-4">
+                    {likelyResults.map((r, i) => <VulnCard key={i} result={r} />)}
+                  </div>
+                </section>
+              )}
+
+              {cveOnlyResults.length > 0 && (
+                <section>
+                  <h2 className="text-lg font-bold text-purple-400 uppercase tracking-widest mb-4 flex items-center gap-2">
+                    <span>🔍 CVE Version Matches</span>
+                    <span className="bg-purple-600/30 text-purple-200 px-2 py-0.5 rounded-full text-xs normal-case border border-purple-500/40">{cveOnlyResults.length} host{cveOnlyResults.length !== 1 ? 's' : ''}</span>
+                  </h2>
+                  <div className="space-y-4">
+                    {cveOnlyResults.map((r, i) => <VulnCard key={i} result={r} />)}
+                  </div>
+                </section>
+              )}
             </div>
           )}
         </div>
@@ -1231,9 +1238,6 @@ const DeepWebScanner = () => {
             </button>
           ))}
         </nav>
-        <div className="p-4 border-t border-slate-700 text-xs text-slate-600">
-          v2.1 &middot; PostgreSQL
-        </div>
       </aside>
 
       {/* Main content */}

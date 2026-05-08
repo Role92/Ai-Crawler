@@ -769,17 +769,35 @@ def check_git_exposure(base_url: str) -> Optional[Dict[str, Any]]:
         except:
             pass
 
-        # If HEAD wasn't accessible, try other paths
+        # Content validators for each fallback path – must match real git file signatures
+        _git_validators = {
+            '/.git/config': lambda t: '[core]' in t and any(k in t for k in ('repositoryformatversion', 'filemode', 'bare', '[remote', '[branch')),
+            '/.git/index': lambda t: t.encode('latin-1', errors='replace')[:4] == b'DIRC' if isinstance(t, str) else t[:4] == b'DIRC',
+            '/.git/logs/HEAD': lambda t: bool(re.search(r'[0-9a-f]{40} [0-9a-f]{40}', t)),
+            '/.git/refs/heads/master': lambda t: bool(re.fullmatch(r'[0-9a-f]{40}\s*', t.strip())),
+            '/.git/refs/heads/main': lambda t: bool(re.fullmatch(r'[0-9a-f]{40}\s*', t.strip())),
+            '/.git/description': lambda t: len(t) < 500 and ('repository' in t.lower() or 'unnamed' in t.lower() or len(t.strip()) > 0),
+            '/.git/COMMIT_EDITMSG': lambda t: len(t) < 2000 and '\x00' not in t,
+            '/.git/packed-refs': lambda t: '# pack-refs' in t or bool(re.search(r'[0-9a-f]{40} refs/', t)),
+            '/.git/objects/info/packs': lambda t: t.strip().startswith('P pack-'),
+        }
+
+        # If HEAD wasn't accessible, try other paths with content validation
         if not git_findings['exposed']:
-            for path in GIT_EXPOSURE_PATHS[1:5]:  # Check a few more paths
+            for path in GIT_EXPOSURE_PATHS[1:5]:
                 try:
                     test_url = urljoin(base_url, path)
                     response = session.get(test_url, timeout=3, allow_redirects=False)
-                    if response.status_code == 200 and len(response.content) > 0:
-                        git_findings['exposed'] = True
-                        git_findings['accessible_paths'].append(path)
-                        print(f"[GIT EXPOSURE] Found accessible {path} at {base_url}")
-                        break
+                    if response.status_code != 200 or not response.content:
+                        continue
+                    validator = _git_validators.get(path)
+                    if validator and not validator(response.text):
+                        print(f"[GIT] {path} returned 200 but content doesn't look like a real git file – skipping")
+                        continue
+                    git_findings['exposed'] = True
+                    git_findings['accessible_paths'].append(path)
+                    print(f"[GIT EXPOSURE] Found accessible {path} at {base_url}")
+                    break
                 except:
                     continue
 
@@ -789,7 +807,9 @@ def check_git_exposure(base_url: str) -> Optional[Dict[str, Any]]:
             config_url = urljoin(base_url, '/.git/config')
             try:
                 response = session.get(config_url, timeout=5, allow_redirects=False)
-                if response.status_code == 200:
+                if response.status_code == 200 and '[core]' in response.text and any(
+                    k in response.text for k in ('repositoryformatversion', 'filemode', 'bare', '[remote', '[branch')
+                ):
                     config_content = response.text
                     git_findings['accessible_paths'].append('/.git/config')
 
@@ -901,6 +921,10 @@ async def async_check_git_exposure(session: aiohttp.ClientSession, base_url: str
             async with session.get(config_url, timeout=aiohttp.ClientTimeout(total=5), allow_redirects=False) as response:
                 if response.status == 200:
                     config_content = await response.text()
+                    if '[core]' not in config_content and not any(
+                        k in config_content for k in ('repositoryformatversion', 'filemode', 'bare', '[remote', '[branch')
+                    ):
+                        config_content = ''  # not a real git config
                     git_findings['accessible_paths'].append('/.git/config')
 
                     import re
