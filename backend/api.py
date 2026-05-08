@@ -1,4 +1,4 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -349,6 +349,46 @@ async def get_credentials():
         "total_config_files": len(config_files),
     }
 
+@app.post("/api/credentials/scan-url")
+async def scan_url_for_credentials(request: Request):
+    """Fetch a URL and scan it for credentials, API keys, hashes, and secrets."""
+    body = await request.json()
+    url = body.get('url', '').strip()
+    if not url:
+        return {"success": False, "error": "No URL provided"}
+    if not url.startswith(('http://', 'https://')):
+        url = 'http://' + url
+
+    import requests as req
+    from scanner import scan_file_for_secrets
+    from urllib.parse import urlparse
+
+    try:
+        resp = req.get(url, timeout=15, verify=False,
+                       headers={'User-Agent': 'Mozilla/5.0'}, allow_redirects=True)
+        content = resp.text
+        status  = resp.status_code
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+    filename = urlparse(url).path.split('/')[-1] or 'index'
+    secrets  = scan_file_for_secrets(url, filename) or {}
+
+    # Save to config_files if anything was found
+    if secrets.get('findings'):
+        host = urlparse(url).netloc
+        db.save_config_file(url=url, filename=filename, category='config',
+                            source_host=host, content=content, secrets=secrets)
+
+    return {
+        "success": True,
+        "url": url,
+        "status_code": status,
+        "content_length": len(content),
+        "content_preview": content[:5000],
+        "secrets": secrets,
+    }
+
 @app.delete("/api/credentials/config-files")
 async def clear_config_files():
     try:
@@ -430,6 +470,27 @@ async def get_telegram_tokens():
             # Don't send full token to frontend
             del token['token']
     return {"tokens": tokens}
+
+@app.post("/api/telegram/tokens/purge-invalid")
+async def purge_invalid_telegram_tokens():
+    """Test all stored tokens and delete those that are no longer valid."""
+    tokens_raw = db.get_telegram_tokens_with_values()  # returns full token values
+    deleted = 0
+    kept = 0
+
+    for token_row in tokens_raw:
+        token_id    = token_row['id']
+        token_value = token_row.get('token', '')
+        if not token_value:
+            continue
+        result = telegram_manager.test_token(token_value)
+        if result.get('valid'):
+            kept += 1
+        else:
+            db.delete_telegram_token(token_id)
+            deleted += 1
+
+    return {"success": True, "deleted": deleted, "kept": kept}
 
 @app.delete("/api/telegram/tokens/{token_id}")
 async def delete_telegram_token(token_id: int):
@@ -738,6 +799,35 @@ async def auto_detect_api_key(key_id: int):
             "tested": result.get('tested', []),
             "message": "Could not detect key type - no API accepted this key"
         }
+
+@app.post("/api/apikeys/purge-invalid")
+async def purge_invalid_api_keys():
+    """Test all untested keys, then delete every key that is invalid."""
+    keys = db.get_api_keys()
+    tested = 0
+    deleted = 0
+    supported = set(api_key_tester.get_supported_types())
+
+    for key in keys:
+        key_id   = key['id']
+        key_type = key.get('key_type', '')
+        key_value = key.get('key_value', '')
+        is_valid = key.get('is_valid')
+
+        # Test untested keys that have a supported type
+        if is_valid is None and (key_type in supported or any(key_type.startswith(t) for t in supported)):
+            result = api_key_tester.test_key(key_type, key_value)
+            if result.get('valid') is not None:
+                db.update_api_key_test_result(key_id, result['valid'], result)
+                is_valid = result['valid']
+            tested += 1
+
+        # Delete if explicitly invalid (False / 0)
+        if is_valid is False or is_valid == 0:
+            db.delete_api_key(key_id)
+            deleted += 1
+
+    return {"success": True, "tested": tested, "deleted": deleted}
 
 @app.delete("/api/apikeys/{key_id}")
 async def delete_api_key(key_id: int):

@@ -7,7 +7,7 @@ const Toast = ({ message, type, onClose }) => {
     const timer = setTimeout(() => {
       setExiting(true);
       setTimeout(onClose, 300);
-    }, 5000);
+    }, 10000);
     return () => clearTimeout(timer);
   }, [onClose]);
 

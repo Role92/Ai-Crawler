@@ -19,6 +19,11 @@ All notable changes to Deep Web Scanner are documented here.
 - **Git exposure false positives** – fallback path checks now validate content against expected signatures per path (`[core]` + git keys for config; `ref: refs/heads/` or 40-char hex for HEAD; `DIRC` magic for index; hex-pair regex for logs; `# pack-refs` for packed-refs); a plain HTTP 200 with HTML content no longer triggers a git-exposure finding
 - **Vulns page restructured** – three distinct sections with headers: ✅ Confirmed Exploitable / ⚠️ Likely Vulnerable / 🔍 CVE Version Matches, each with host count badge; confirmed always rendered first
 - **Version stamp removed** from sidebar footer
+- **Toast auto-dismiss** extended from 5 s to 10 s
+- **API Key Manager – Purge Invalid** button tests all untested keys and deletes every invalid key in one click; backend endpoint `POST /api/apikeys/purge-invalid`
+- **API Key Manager – full response viewer** per key: collapsible `▼ show response` panel shows complete `test_result` JSON after testing; no more truncation
+- **Telegram – Purge Invalid** button validates all stored tokens against the Telegram API and removes revoked ones; backend `POST /api/telegram/tokens/purge-invalid` + `get_telegram_tokens_with_values()` DB method
+- **Credentials page – URL scanner** input field: enter any URL, the backend fetches it, runs the full secrets scanner, and shows found secrets inline + saves the content to Config Files
 
 ---
 

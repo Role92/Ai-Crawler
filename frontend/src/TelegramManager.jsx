@@ -10,6 +10,7 @@ const TelegramManager = () => {
   const [fetchingAll, setFetchingAll] = useState(false);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [downloadingMedia, setDownloadingMedia] = useState({});
+  const [purging, setPurging] = useState(false);
   const { showError, showSuccess, ToastContainer } = useToast();
 
   useEffect(() => {
@@ -209,6 +210,19 @@ const TelegramManager = () => {
     }
   };
 
+  const purgeInvalidTokens = async () => {
+    if (!window.confirm('Test all stored tokens and delete every invalid one. Continue?')) return;
+    setPurging(true);
+    try {
+      const r = await fetch('/api/telegram/tokens/purge-invalid', { method: 'POST' });
+      const data = await r.json();
+      showSuccess(`Purge done – kept: ${data.kept}, deleted: ${data.deleted}`);
+      loadTokens();
+      if (selectedTokenId) { setSelectedTokenId(''); setMessages([]); }
+    } catch { showError('Purge failed'); }
+    finally { setPurging(false); }
+  };
+
   const handleTokenSelect = (e) => {
     const tokenId = e.target.value;
     setSelectedTokenId(tokenId);
@@ -296,6 +310,14 @@ const TelegramManager = () => {
                 className="px-4 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-600 text-white rounded font-medium transition"
               >
                 {fetchingAll ? 'Fetching All...' : `Fetch All (${tokens.length})`}
+              </button>
+              <button
+                onClick={purgeInvalidTokens}
+                disabled={purging || tokens.length === 0}
+                className="px-4 py-3 bg-red-700 hover:bg-red-600 disabled:bg-slate-600 text-white rounded font-medium transition"
+                title="Test all tokens and delete invalid ones"
+              >
+                {purging ? '⏳ Purging…' : '🗑️ Purge Invalid'}
               </button>
             </div>
           </div>

@@ -609,6 +609,17 @@ class DatabaseManager:
             print(f"[DB ERROR] Failed to get telegram token value: {e}")
             return None
 
+    def get_telegram_tokens_with_values(self) -> List[Dict[str, Any]]:
+        """Return all tokens including the full unmasked token value (for internal use only)."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT id, token, bot_username FROM telegram_tokens ORDER BY id")
+                return [{'id': r[0], 'token': r[1], 'bot_username': r[2]} for r in cursor.fetchall()]
+        except Exception as e:
+            print(f"[DB ERROR] get_telegram_tokens_with_values: {e}")
+            return []
+
     def delete_telegram_token(self, token_id: int) -> bool:
         """Delete a Telegram token and its messages"""
         try:

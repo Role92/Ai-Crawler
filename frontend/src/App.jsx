@@ -37,13 +37,38 @@ const CredentialsView = () => {
   const [credData, setCredData] = React.useState(null);
   const [expandedFile, setExpandedFile] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
+  const [scanUrl, setScanUrl] = React.useState('');
+  const [scanning, setScanning] = React.useState(false);
+  const [scanResult, setScanResult] = React.useState(null);
 
-  React.useEffect(() => {
+  const loadCredData = () => {
     fetch('/api/credentials')
       .then(r => r.json())
       .then(d => { setCredData(d); setLoading(false); })
       .catch(() => setLoading(false));
-  }, []);
+  };
+
+  React.useEffect(() => { loadCredData(); }, []);
+
+  const scanSingleUrl = async () => {
+    if (!scanUrl.trim()) return;
+    setScanning(true);
+    setScanResult(null);
+    try {
+      const r = await fetch('/api/credentials/scan-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: scanUrl.trim() }),
+      });
+      const data = await r.json();
+      setScanResult(data);
+      if (data.success) loadCredData();
+    } catch {
+      setScanResult({ success: false, error: 'Network error' });
+    } finally {
+      setScanning(false);
+    }
+  };
 
   if (loading) return (
     <div className="flex items-center justify-center h-64 text-slate-400">Loading…</div>
@@ -74,6 +99,65 @@ const CredentialsView = () => {
               <div className="text-slate-400 text-sm mt-1">{c.label}</div>
             </div>
           ))}
+        </div>
+
+        {/* URL Scanner */}
+        <div className="bg-slate-800/50 border border-slate-700 rounded-xl p-5 mb-8">
+          <h2 className="text-lg font-bold text-white mb-3">🔎 Scan URL for Credentials</h2>
+          <div className="flex gap-3">
+            <input
+              type="text"
+              value={scanUrl}
+              onChange={e => setScanUrl(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && scanSingleUrl()}
+              placeholder="https://example.com/.env"
+              className="flex-1 bg-slate-900/50 border border-slate-600 rounded px-4 py-2 text-white font-mono text-sm focus:outline-none focus:border-purple-500"
+            />
+            <button
+              onClick={scanSingleUrl}
+              disabled={scanning || !scanUrl.trim()}
+              className="px-5 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-600 text-white rounded-lg font-semibold transition shrink-0"
+            >
+              {scanning ? '⏳ Scanning…' : 'Scan'}
+            </button>
+          </div>
+          {scanResult && (
+            <div className="mt-4">
+              {!scanResult.success ? (
+                <div className="text-red-400 text-sm">Error: {scanResult.error}</div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-400">
+                    HTTP {scanResult.status_code} · {scanResult.content_length} bytes · {scanResult.url}
+                  </div>
+                  {scanResult.secrets?.findings?.length > 0 ? (
+                    <div>
+                      <div className="text-sm font-semibold text-red-400 mb-2">
+                        ⚠️ {scanResult.secrets.total_secrets} secrets found – saved to Config Files
+                      </div>
+                      <div className="space-y-1">
+                        {scanResult.secrets.findings.map((s, i) => (
+                          <div key={i} className="bg-red-900/20 border border-red-600/30 rounded px-3 py-1.5 text-xs flex gap-2">
+                            <span className="text-red-400 font-bold shrink-0">[{s.severity}]</span>
+                            <span className="text-orange-300 font-mono shrink-0">{s.type}</span>
+                            <span className="text-slate-300 font-mono break-all">{s.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-slate-400 text-sm">No secrets found.</div>
+                  )}
+                  <details className="mt-2">
+                    <summary className="text-xs text-slate-500 cursor-pointer hover:text-slate-300">Show raw content</summary>
+                    <pre className="mt-2 bg-slate-950 border border-slate-700 rounded p-3 text-xs text-green-300 font-mono overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap break-all">
+                      {scanResult.content_preview}
+                    </pre>
+                  </details>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {creds.length > 0 && (
