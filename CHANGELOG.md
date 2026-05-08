@@ -4,6 +4,21 @@ All notable changes to Deep Web Scanner are documented here.
 
 ---
 
+## [2.1] – 2026-05-08 *(in progress)*
+
+### Added
+- **Credentials page** (`🔐` nav item) – dedicated view for found default credentials (with proof URL, username, password, login URL) and intercepted config/credential/backup files with full raw content, secrets summary, and expandable viewer
+- **Config file persistence** – scanner saves full raw content (up to 500 KB) of every crawled `config`, `credentials`, and `backup` file to a new `config_files` DB table; accessible via `/api/credentials`
+- **Discord confirmed-vuln alert** – `send_discord_vuln_alert()` fires immediately when an active probe confirms a CVE, separate from directory-listing notifications; includes proof URL
+- **Favicon** – SVG crosshair icon embedded as `data:` URI in `index.html`
+- **Persistent scan config** – threads, ports, IP range, input file, and credential-testing checkbox survive page refresh (stored in `localStorage` via `updateConfig()`)
+
+### Fixed
+- **WP-DEBUG-LOG false positives** – probe now requires ≥ 2 PHP log patterns (`PHP Fatal/Warning/Notice`, `Stack trace:`, ` on line `, `wp-content/`, etc.) before confirming; a normal page returning HTTP 200 no longer triggers it
+- **Credentials page crash** (React error #310) – `CredentialsView` extracted as a proper top-level React component; hooks can no longer be called inside a render helper function
+
+---
+
 ## [2.1] – 2026-05-07
 
 ### Added
