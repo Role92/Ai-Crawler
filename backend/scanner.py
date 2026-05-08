@@ -1465,6 +1465,28 @@ class DirectoryCrawler:
                             # Auto-ingest Telegram bot tokens
                             auto_ingest_telegram_tokens(secrets, file_info['url'])
 
+                    # Save full raw content of config / credential files to DB
+                    if category in ['config', 'credentials', 'backup']:
+                        try:
+                            raw_resp = requests.get(
+                                file_info['url'], timeout=10, verify=False,
+                                headers={'User-Agent': 'Mozilla/5.0'}
+                            )
+                            if raw_resp.status_code == 200:
+                                from urllib.parse import urlparse
+                                host = urlparse(file_info['url']).netloc
+                                db.save_config_file(
+                                    url=file_info['url'],
+                                    filename=file_info['name'],
+                                    category=category,
+                                    source_host=host,
+                                    content=raw_resp.text,
+                                    secrets=finding.get('secrets'),
+                                )
+                                print(f"[CONFIG] Saved full content of {file_info['name']} ({len(raw_resp.content)} bytes)")
+                        except Exception as _ce:
+                            print(f"[CONFIG] Could not save content of {file_info['url']}: {_ce}")
+
                     local_findings.append(finding)
                     self.findings.append(finding)
 

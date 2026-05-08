@@ -86,6 +86,24 @@ class DatabaseManager:
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_findings_category ON findings(category)')
                 cursor.execute('CREATE INDEX IF NOT EXISTS idx_findings_created_at ON findings(created_at DESC)')
 
+                # Config files table – stores full raw content of interesting config/credential files
+                cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS config_files (
+                        id SERIAL PRIMARY KEY,
+                        url TEXT NOT NULL UNIQUE,
+                        filename TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        source_host TEXT,
+                        content TEXT,
+                        size_bytes INTEGER,
+                        secrets JSONB,
+                        has_secrets BOOLEAN DEFAULT FALSE,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                ''')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_config_files_category ON config_files(category)')
+                cursor.execute('CREATE INDEX IF NOT EXISTS idx_config_files_created_at ON config_files(created_at DESC)')
+
                 # Scan statistics table
                 cursor.execute('''
                     CREATE TABLE IF NOT EXISTS scan_stats (
@@ -416,6 +434,83 @@ class DatabaseManager:
         except Exception as e:
             print(f"[DB ERROR] Failed to clear findings: {e}")
             return False
+
+    # ------------------------------------------------------------------ #
+    #  Config files                                                        #
+    # ------------------------------------------------------------------ #
+
+    def save_config_file(self, url: str, filename: str, category: str,
+                         source_host: str, content: str,
+                         secrets: dict = None) -> bool:
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                has_secrets = bool(secrets and secrets.get('findings'))
+                cursor.execute('''
+                    INSERT INTO config_files
+                        (url, filename, category, source_host, content, size_bytes, secrets, has_secrets)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (url) DO UPDATE SET
+                        content      = EXCLUDED.content,
+                        size_bytes   = EXCLUDED.size_bytes,
+                        secrets      = EXCLUDED.secrets,
+                        has_secrets  = EXCLUDED.has_secrets
+                ''', (
+                    url, filename, category, source_host,
+                    content[:500_000],          # hard cap – avoid huge blobs
+                    len(content.encode()),
+                    json.dumps(secrets) if secrets else None,
+                    has_secrets,
+                ))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"[DB ERROR] Failed to save config file {url}: {e}")
+            return False
+
+    def get_config_files(self, limit: int = 200) -> list:
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT id, url, filename, category, source_host,
+                           content, size_bytes, secrets, has_secrets, created_at
+                    FROM config_files
+                    ORDER BY created_at DESC
+                    LIMIT %s
+                ''', (limit,))
+                rows = cursor.fetchall()
+                return [{
+                    'id': r[0], 'url': r[1], 'filename': r[2],
+                    'category': r[3], 'source_host': r[4],
+                    'content': r[5], 'size_bytes': r[6],
+                    'secrets': r[7], 'has_secrets': r[8],
+                    'created_at': r[9].isoformat() if r[9] else None,
+                } for r in rows]
+        except Exception as e:
+            print(f"[DB ERROR] get_config_files: {e}")
+            return []
+
+    def get_credentials(self) -> list:
+        """Return all findings that have default_credentials set."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    SELECT url, ip, server_info, title, default_credentials, created_at
+                    FROM findings
+                    WHERE has_default_creds = TRUE
+                    ORDER BY created_at DESC
+                ''')
+                rows = cursor.fetchall()
+                return [{
+                    'url': r[0], 'ip': r[1], 'server': r[2], 'title': r[3],
+                    'credentials': r[4],
+                    'found_at': r[5].isoformat() if r[5] else None,
+                } for r in rows]
+        except Exception as e:
+            print(f"[DB ERROR] get_credentials: {e}")
+            return []
 
     def get_categories_summary(self) -> Dict[str, int]:
         """Get count of findings per category"""

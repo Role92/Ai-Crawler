@@ -335,6 +335,30 @@ async def clear_results():
     db.clear_findings()
     return {"status": "cleared"}
 
+# Credentials Endpoints
+
+@app.get("/api/credentials")
+async def get_credentials():
+    """Return default creds found + all saved config/credential files."""
+    creds = db.get_credentials()
+    config_files = db.get_config_files(limit=500)
+    return {
+        "credentials": creds,
+        "config_files": config_files,
+        "total_credentials": len(creds),
+        "total_config_files": len(config_files),
+    }
+
+@app.delete("/api/credentials/config-files")
+async def clear_config_files():
+    try:
+        with db._get_connection() as conn:
+            conn.cursor().execute("DELETE FROM config_files")
+            conn.commit()
+        return {"status": "cleared"}
+    except Exception as e:
+        return {"status": "error", "detail": str(e)}
+
 # System Logs Endpoints
 
 @app.get("/api/logs")

@@ -373,16 +373,34 @@ def probe_wordpress(base_url: str) -> List[Dict[str, Any]]:
         except Exception:
             pass
 
-    # Exposed debug log
+    # Exposed debug log – verify it actually looks like a PHP error log
     r3 = _get(base_url, '/wp-content/debug.log')
     if r3 and r3.status_code == 200 and len(r3.content) > 100:
-        findings.append({
-            'cve': 'WP-DEBUG-LOG',
-            'severity': 'HIGH',
-            'description': 'WordPress - debug.log publicly accessible (may contain credentials/paths)',
-            'probe_url': urljoin(base_url, '/wp-content/debug.log'),
-            'confirmed': True,
-        })
+        body = r3.text[:4000]
+        # A real WP debug.log contains at least one of these PHP log patterns
+        _wp_log_patterns = [
+            'PHP Fatal error',
+            'PHP Warning',
+            'PHP Notice',
+            'PHP Deprecated',
+            'PHP Parse error',
+            'PHP Stack trace',
+            '[DD-Mon-',           # PHP timestamp prefix fragment
+            ' on line ',         # "in /path/to/file.php on line N"
+            'Stack trace:',
+            'WordPress database error',
+            'wp-content/',
+            'wp-includes/',
+        ]
+        matches = sum(1 for p in _wp_log_patterns if p in body)
+        if matches >= 2:
+            findings.append({
+                'cve': 'WP-DEBUG-LOG',
+                'severity': 'HIGH',
+                'description': 'WordPress debug.log publicly accessible (contains PHP error output)',
+                'probe_url': urljoin(base_url, '/wp-content/debug.log'),
+                'confirmed': True,
+            })
 
     # Config backup
     for backup_path in ['/wp-config.php.bak', '/wp-config.php~', '/.wp-config.php.swp']:

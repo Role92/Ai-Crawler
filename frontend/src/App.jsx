@@ -24,6 +24,7 @@ const FileIcon = () => <span>📄</span>;
 const NAV_ITEMS = [
   { id: 'scanner', label: 'Scanner', icon: '🌐' },
   { id: 'vulns', label: 'Vulns', icon: '🎯' },
+  { id: 'credentials', label: 'Credentials', icon: '🔐' },
   { id: 'smb', label: 'SMB', icon: '🗂️' },
   { id: 'telegram', label: 'Telegram', icon: '📱' },
   { id: 'database', label: 'Database', icon: '💾' },
@@ -475,11 +476,184 @@ const DeepWebScanner = () => {
     );
   };
 
+  const renderCredentialsView = () => {
+    const [credData, setCredData] = React.useState(null);
+    const [expandedFile, setExpandedFile] = React.useState(null);
+    const [loading, setLoading] = React.useState(true);
+
+    React.useEffect(() => {
+      fetch('/api/credentials')
+        .then(r => r.json())
+        .then(d => { setCredData(d); setLoading(false); })
+        .catch(() => setLoading(false));
+    }, []);
+
+    if (loading) return (
+      <div className="flex items-center justify-center h-64 text-slate-400">Loading…</div>
+    );
+
+    const creds = credData?.credentials || [];
+    const configFiles = credData?.config_files || [];
+
+    return (
+      <div className="text-white p-6">
+        <div className="max-w-7xl mx-auto">
+          <div className="mb-8">
+            <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-green-400 to-emerald-400 bg-clip-text text-transparent">
+              🔐 Credentials &amp; Config Files
+            </h1>
+            <p className="text-slate-400">Default credentials found by the scanner + full content of intercepted config files</p>
+          </div>
+
+          {/* Summary */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+            {[
+              { label: 'Credentials Found', value: creds.length, color: 'text-green-400' },
+              { label: 'Config Files Saved', value: configFiles.length, color: 'text-cyan-400' },
+              { label: 'Files with Secrets', value: configFiles.filter(f => f.has_secrets).length, color: 'text-red-400' },
+              { label: 'Unique Hosts', value: new Set(configFiles.map(f => f.source_host)).size, color: 'text-purple-400' },
+            ].map(c => (
+              <div key={c.label} className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+                <div className={`text-3xl font-bold ${c.color}`}>{c.value}</div>
+                <div className="text-slate-400 text-sm mt-1">{c.label}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* Default Credentials */}
+          {creds.length > 0 && (
+            <div className="mb-8">
+              <h2 className="text-xl font-bold text-green-400 mb-4 flex items-center gap-2">
+                <KeyIcon /> Default Credentials ({creds.length})
+              </h2>
+              <div className="space-y-3">
+                {creds.map((c, i) => (
+                  <div key={i} className="bg-green-950/30 border border-green-500/40 rounded-xl p-4">
+                    <div className="flex items-start justify-between flex-wrap gap-2">
+                      <div>
+                        <a href={c.url} target="_blank" rel="noopener noreferrer"
+                           className="text-blue-400 hover:text-blue-300 font-mono text-sm">{c.url}</a>
+                        <div className="text-slate-400 text-xs mt-1">{c.server} · {c.title}</div>
+                      </div>
+                      <span className="bg-green-600/40 text-green-200 px-3 py-1 rounded-full text-xs font-bold border border-green-500/50">
+                        ✅ Access Confirmed
+                      </span>
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                      {[
+                        ['Username', c.credentials?.username],
+                        ['Password', c.credentials?.password],
+                        ['Type', c.credentials?.credential_type],
+                      ].map(([label, val]) => val && (
+                        <div key={label} className="bg-slate-800/60 rounded p-2">
+                          <div className="text-slate-500 text-xs">{label}</div>
+                          <div className="text-white font-mono mt-0.5">{val}</div>
+                        </div>
+                      ))}
+                      {c.credentials?.login_url && (
+                        <div className="bg-slate-800/60 rounded p-2">
+                          <div className="text-slate-500 text-xs">Login URL</div>
+                          <a href={c.credentials.login_url} target="_blank" rel="noopener noreferrer"
+                             className="text-blue-400 hover:text-blue-300 font-mono text-xs break-all mt-0.5 block">
+                            {c.credentials.login_url}
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                    {c.found_at && (
+                      <div className="text-slate-600 text-xs mt-2">{new Date(c.found_at).toLocaleString()}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Config / Credential Files */}
+          <div>
+            <h2 className="text-xl font-bold text-cyan-400 mb-4 flex items-center gap-2">
+              <FileIcon /> Intercepted Config Files ({configFiles.length})
+            </h2>
+            {configFiles.length === 0 ? (
+              <div className="text-center py-12 text-slate-500">
+                <div className="text-4xl mb-3">📂</div>
+                <div>No config files captured yet.</div>
+                <div className="text-sm mt-1">Files categorised as config, credentials, or backup are saved automatically during scans.</div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {configFiles.map((f, i) => (
+                  <div key={i} className={`rounded-xl border ${f.has_secrets ? 'bg-red-950/20 border-red-500/40' : 'bg-slate-800/60 border-slate-700'}`}>
+                    <div
+                      className="p-4 cursor-pointer flex items-start justify-between gap-2 flex-wrap"
+                      onClick={() => setExpandedFile(expandedFile === i ? null : i)}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`px-2 py-0.5 rounded text-xs font-bold border ${
+                            f.category === 'credentials' ? 'bg-red-600/30 text-red-300 border-red-500/40' :
+                            f.category === 'backup'      ? 'bg-orange-600/30 text-orange-300 border-orange-500/40' :
+                                                           'bg-cyan-600/30 text-cyan-300 border-cyan-500/40'
+                          }`}>{f.category}</span>
+                          <span className="text-white font-mono text-sm font-semibold truncate">{f.filename}</span>
+                          {f.has_secrets && (
+                            <span className="bg-red-600/30 text-red-300 px-2 py-0.5 rounded text-xs border border-red-500/40 font-bold">
+                              ⚠️ {f.secrets?.total_secrets || '?'} secrets
+                            </span>
+                          )}
+                        </div>
+                        <a href={f.url} target="_blank" rel="noopener noreferrer"
+                           className="text-blue-400 hover:text-blue-300 text-xs font-mono mt-1 block truncate"
+                           onClick={e => e.stopPropagation()}>{f.url}</a>
+                        <div className="text-slate-500 text-xs mt-0.5">
+                          {f.source_host} · {f.size_bytes ? `${(f.size_bytes/1024).toFixed(1)} KB` : '?'} ·{' '}
+                          {f.created_at ? new Date(f.created_at).toLocaleString() : ''}
+                        </div>
+                      </div>
+                      <span className="text-slate-400 text-xs shrink-0 mt-1">{expandedFile === i ? '▲ hide' : '▼ show'}</span>
+                    </div>
+
+                    {expandedFile === i && (
+                      <div className="border-t border-slate-700 px-4 pb-4">
+                        {/* Secrets summary */}
+                        {f.has_secrets && f.secrets?.findings?.length > 0 && (
+                          <div className="mt-3 mb-3 space-y-1">
+                            <div className="text-xs text-red-400 font-semibold uppercase tracking-wide mb-1">Secrets found</div>
+                            {f.secrets.findings.map((s, si) => (
+                              <div key={si} className="bg-red-900/20 border border-red-600/30 rounded px-3 py-1.5 text-xs flex gap-2">
+                                <span className="text-red-400 font-bold shrink-0">[{s.severity}]</span>
+                                <span className="text-orange-300 font-mono shrink-0">{s.type}</span>
+                                <span className="text-slate-300 font-mono break-all">{s.value}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {/* Raw content */}
+                        <div className="mt-2">
+                          <div className="text-xs text-slate-500 font-semibold uppercase tracking-wide mb-1">Raw content</div>
+                          <pre className="bg-slate-950 border border-slate-700 rounded p-3 text-xs text-green-300 font-mono overflow-x-auto max-h-96 overflow-y-auto whitespace-pre-wrap break-all">
+                            {f.content || '(content not saved)'}
+                          </pre>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   // Render view based on navigation - without unmounting components
   const renderContent = () => {
     switch (currentView) {
       case 'vulns':
         return renderVulnsView();
+      case 'credentials':
+        return renderCredentialsView();
       case 'telegram':
         return <TelegramManager />;
       case 'database':
