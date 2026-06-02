@@ -1,12 +1,15 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import List, Optional
 import asyncio
 import json
 import os
-from scanner import DeepWebScanner, AsyncDeepWebScanner
+from scanner import DeepWebScanner, AsyncDeepWebScanner, HASHCAT_MODES, JOHN_FORMATS, HASH_METADATA
+from hash_identifier import identify_hash
+import cracker
 from database import db
 from telegram_manager import telegram_manager
 from smb_scanner import SMBScanner
@@ -29,12 +32,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Compress JSON responses (e.g. /api/results) above 1 KB; large nested finding
+# payloads shrink dramatically over the wire.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
 class ScanConfig(BaseModel):
     ip_range: Optional[str] = None
+    single_ips: Optional[str] = None  # comma/whitespace separated individual IPs
     input_file: Optional[str] = None
     ports: List[int] = [80, 443, 8080, 8081, 3000, 3128, 5000, 8443, 4434]
     threads: int = 50
-    test_credentials: bool = False
+    # Which active vuln probes to run: None = all, [] = none, list = subset.
+    vuln_checks: Optional[List[str]] = None
     async_mode: bool = True  # Use async scanner by default (5-10x faster)
 
 active_scanner = None
@@ -167,20 +176,22 @@ def _restart_scanner():
             active_scanner = AsyncDeepWebScanner(
                 ports=scan_config_backup['ports'],
                 callback=scanner_callback,
-                test_credentials=scan_config_backup.get('test_credentials', False),
-                max_concurrent=scan_config_backup['threads']
+                max_concurrent=scan_config_backup['threads'],
+                vuln_checks=scan_config_backup.get('vuln_checks')
             )
         else:
             active_scanner = DeepWebScanner(
                 ports=scan_config_backup['ports'],
-                callback=scanner_callback,
-                test_credentials=scan_config_backup.get('test_credentials', False)
+                callback=scanner_callback
             )
         active_scanner.running = True
 
         def run_scan():
             try:
-                if scan_config_backup.get('input_file'):
+                if scan_config_backup.get('single_ips'):
+                    _scan_single_ips(active_scanner, scan_config_backup['single_ips'],
+                                     scan_config_backup['threads'])
+                elif scan_config_backup.get('input_file'):
                     active_scanner.scan_from_file(
                         scan_config_backup['input_file'],
                         max_workers=scan_config_backup['threads']
@@ -227,6 +238,25 @@ def scanner_callback(data):
 
     send_update_sync(safe_data)
 
+def _scan_single_ips(scanner, single_ips: str, threads: int):
+    """Scan a list of individual IPs (comma/whitespace separated). Each IP is
+    handed to scan_ip_range, whose parser treats a lone address as a /32."""
+    import re as _re
+    ips = [x.strip() for x in _re.split(r'[\s,]+', single_ips) if x.strip()]
+    print(f"[SCAN] Scanning {len(ips)} single IP target(s)")
+    for ip in ips:
+        if not scanner.running:
+            break
+        scanner.scan_ip_range(ip, max_workers=threads)
+
+
+@app.get("/api/vuln-checks")
+async def get_vuln_checks():
+    """List the selectable active vuln checks (id + label) for the scan UI."""
+    from cve_prober import available_checks
+    return {"checks": available_checks()}
+
+
 @app.post("/api/scan/start")
 async def start_scan(config: ScanConfig):
     global active_scanner, watchdog_enabled, watchdog_thread, scan_config_backup, last_ip_timestamp
@@ -237,10 +267,11 @@ async def start_scan(config: ScanConfig):
     # Backup config for watchdog restart
     scan_config_backup = {
         'ip_range': config.ip_range,
+        'single_ips': config.single_ips,
         'input_file': config.input_file,
         'ports': config.ports,
         'threads': config.threads,
-        'test_credentials': config.test_credentials,
+        'vuln_checks': config.vuln_checks,
         'async_mode': config.async_mode
     }
 
@@ -250,22 +281,23 @@ async def start_scan(config: ScanConfig):
         active_scanner = AsyncDeepWebScanner(
             ports=config.ports,
             callback=scanner_callback,
-            test_credentials=config.test_credentials,
-            max_concurrent=config.threads
+            max_concurrent=config.threads,
+            vuln_checks=config.vuln_checks
         )
     else:
         print("[SCAN] Using DeepWebScanner (synchronous mode)")
         active_scanner = DeepWebScanner(
             ports=config.ports,
-            callback=scanner_callback,
-            test_credentials=config.test_credentials
+            callback=scanner_callback
         )
     active_scanner.running = True
 
     def run_scan():
         try:
             db.log_info('SCANNER', f'Scan started with {config.threads} threads')
-            if config.input_file:
+            if config.single_ips:
+                _scan_single_ips(active_scanner, config.single_ips, config.threads)
+            elif config.input_file:
                 active_scanner.scan_from_file(config.input_file, max_workers=config.threads)
             elif config.ip_range:
                 active_scanner.scan_ip_range(config.ip_range, max_workers=config.threads)
@@ -360,7 +392,7 @@ async def scan_url_for_credentials(request: Request):
         url = 'http://' + url
 
     import requests as req
-    from scanner import scan_file_for_secrets
+    from scanner import scan_text_for_secrets, extract_credential_pairs, ingest_secret_findings
     from urllib.parse import urlparse
 
     try:
@@ -372,13 +404,29 @@ async def scan_url_for_credentials(request: Request):
         return {"success": False, "error": str(e)}
 
     filename = urlparse(url).path.split('/')[-1] or 'index'
-    secrets  = scan_file_for_secrets(url, filename) or {}
+    host = urlparse(url).netloc
 
-    # Save to config_files if anything was found
-    if secrets.get('findings'):
-        host = urlparse(url).netloc
+    # Scan the content we already fetched (no extension gating / re-fetch). This
+    # catches vendor-prefixed secrets AND generic env/config credential pairs
+    # (DB_PASSWORD=…, APP_KEY=…) that the vendor-only matcher would miss.
+    scan_text = content[:1024 * 1024]
+    findings = scan_text_for_secrets(scan_text, url, filename)
+    seen = {(f.get('type'), f.get('full_value') or f.get('value')) for f in findings}
+    for f in extract_credential_pairs(scan_text, url):
+        key = (f.get('type'), f.get('full_value') or f.get('value'))
+        if key not in seen:
+            seen.add(key)
+            findings.append(f)
+
+    secrets = {'findings': findings, 'total_secrets': len(findings)} if findings else {}
+
+    ingested = {'api_keys': 0, 'hashes': 0, 'telegram': 0}
+    if findings:
+        # Persist to config_files for display + ingest secrets (validates API
+        # keys, stores hashes/telegram tokens).
         db.save_config_file(url=url, filename=filename, category='config',
                             source_host=host, content=content, secrets=secrets)
+        ingested = ingest_secret_findings(secrets, url)
 
     return {
         "success": True,
@@ -387,6 +435,7 @@ async def scan_url_for_credentials(request: Request):
         "content_length": len(content),
         "content_preview": content[:5000],
         "secrets": secrets,
+        "ingested": ingested,
     }
 
 @app.delete("/api/credentials/config-files")
@@ -859,6 +908,12 @@ class PasswordHashInput(BaseModel):
 class PasswordHashCrackInput(BaseModel):
     plaintext: str
 
+class HashIdentifyInput(BaseModel):
+    hash: str
+
+class HashCrackStartInput(BaseModel):
+    wordlist: Optional[str] = None
+
 @app.post("/api/hashes/add")
 async def add_password_hash(input: PasswordHashInput):
     """Add a new password hash"""
@@ -888,7 +943,8 @@ async def get_password_hashes(
     """Get all password hashes with optional filters"""
     hashes = db.get_password_hashes(hash_type=hash_type, is_cracked=is_cracked)
 
-    # Mask long hash values for display
+    # Mask long hash values for display + annotate with crack metadata (backend
+    # is the single source of truth for hashcat mode / john format).
     for h in hashes:
         if h.get('hash_value'):
             value = h['hash_value']
@@ -897,6 +953,9 @@ async def get_password_hashes(
             else:
                 h['hash_value_masked'] = value
             h['hash_value_full'] = value
+        htype = h.get('hash_type')
+        h['hashcat_mode'] = HASHCAT_MODES.get(htype)
+        h['john_format'] = JOHN_FORMATS.get(htype)
 
     summary = db.get_password_hashes_summary()
 
@@ -918,6 +977,33 @@ async def export_hashes(hash_type: Optional[str] = Query(None)):
     export_data = db.export_hashes_for_cracking(hash_type=hash_type)
     return {"success": True, "data": export_data, "format": "user:hash or hash"}
 
+@app.post("/api/hashes/identify")
+async def identify_hash_endpoint(input: HashIdentifyInput):
+    """Identify candidate hash types (name-that-hash style) with hashcat modes
+    and John formats for a raw hash string."""
+    result = identify_hash(input.hash)
+    return {"success": True, **result}
+
+@app.get("/api/hashes/modes")
+async def get_hash_modes():
+    """Return the backend's hash-type -> {name, hashcat_mode, john_format} map,
+    so the frontend uses a single source of truth instead of a hardcoded copy."""
+    modes = {
+        htype: {
+            'name': meta['name'],
+            'hashcat_mode': meta['hashcat_mode'],
+            'john_format': meta['john_format'],
+        }
+        for htype, meta in HASH_METADATA.items()
+    }
+    return {
+        "success": True,
+        "modes": modes,
+        "cracking_available": cracker.cracking_available(),
+        "hashcat_available": cracker.hashcat_available(),
+        "john_available": cracker.john_available(),
+    }
+
 @app.get("/api/hashes/{hash_id}")
 async def get_password_hash(hash_id: int):
     """Get a specific password hash by ID"""
@@ -928,11 +1014,36 @@ async def get_password_hash(hash_id: int):
 
 @app.post("/api/hashes/{hash_id}/crack")
 async def mark_hash_cracked(hash_id: int, input: PasswordHashCrackInput):
-    """Mark a hash as cracked with its plaintext"""
+    """Mark a hash as cracked with its plaintext (manual entry)"""
     success = db.update_password_hash_cracked(hash_id, input.plaintext)
     if success:
         return {"success": True, "message": "Hash marked as cracked"}
     return {"success": False, "error": "Failed to update hash"}
+
+@app.post("/api/hashes/{hash_id}/crack-start")
+async def start_hash_crack(hash_id: int, input: HashCrackStartInput):
+    """Start a background John the Ripper wordlist crack job for a stored hash."""
+    hash_data = db.get_password_hash_by_id(hash_id)
+    if not hash_data:
+        return {"success": False, "error": "Hash not found"}
+    if hash_data.get('is_cracked'):
+        return {"success": False, "error": "Hash is already cracked"}
+
+    result = cracker.start_crack(
+        hash_id=hash_id,
+        hash_type=hash_data.get('hash_type', ''),
+        hash_value=hash_data.get('hash_value', ''),
+        wordlist=input.wordlist,
+    )
+    return {"success": result.get('started', False), **result}
+
+@app.get("/api/hashes/{hash_id}/crack-status")
+async def get_hash_crack_status(hash_id: int):
+    """Poll the status of a background crack job."""
+    status = cracker.get_job_status(hash_id)
+    if status is None:
+        return {"success": True, "status": "none"}
+    return {"success": True, **status}
 
 @app.delete("/api/hashes/{hash_id}")
 async def delete_password_hash(hash_id: int):

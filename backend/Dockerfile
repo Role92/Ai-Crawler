@@ -24,6 +24,9 @@ RUN apt-get update && apt-get install -y \
     libasound2 \
     fonts-liberation \
     smbclient \
+    john \
+    hashcat \
+    pocl-opencl-icd \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -57,7 +60,8 @@ RUN playwright install chromium --with-deps || \
     libatspi2.0-0 \
     && rm -rf /var/lib/apt/lists/*)
 
-COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py migrate_to_postgres.py cve_prober.py ./
+COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py migrate_to_postgres.py cve_prober.py hash_identifier.py cracker.py ./
+COPY wordlists ./wordlists
 RUN mkdir -p results screenshots input data media/telegram
 
 EXPOSE 8000

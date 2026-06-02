@@ -142,38 +142,66 @@ COMPILED_DB_PATTERNS = [
 # Email pattern
 COMPILED_EMAIL_PATTERN = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}')
 
-# Password hash patterns
-COMPILED_HASH_PATTERNS = {
+# ============================================================================
+# HASH METADATA - single source of truth for password-hash detection.
+# Each entry carries the detection regex plus the metadata downstream tools need
+# (hashcat -m mode, John format, display name), so the backend no longer relies
+# on the frontend for hashcat-mode mapping. Modes per hashcat.net/wiki and the
+# John the Ripper format list. `ingest=True` means auto-store during scans;
+# `anchored=True` means the regex matches a full standalone hash string (used by
+# the /identify endpoint, where we re.fullmatch the candidate).
+# ============================================================================
+HASH_METADATA = {
     # Unix/Linux crypt hashes (common in /etc/shadow, passwd files)
-    'sha512_crypt_hash': re.compile(r'\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}'),  # SHA-512 crypt (most common in modern Linux)
-    'sha256_crypt_hash': re.compile(r'\$5\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{43}'),  # SHA-256 crypt
-    'md5_crypt_hash': re.compile(r'\$1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}'),  # MD5 crypt (older systems)
-    'bcrypt_hash': re.compile(r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}'),  # bcrypt (Blowfish crypt)
-    # des_crypt_hash removed: pattern \b[./A-Za-z0-9]{13}\b matches any 13-char word (false positives)
+    'sha512_crypt_hash': {'name': 'SHA-512 Crypt', 'regex': r'\$6\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}', 'hashcat_mode': 1800, 'john_format': 'sha512crypt', 'ingest': True, 'identify': True},
+    'sha256_crypt_hash': {'name': 'SHA-256 Crypt', 'regex': r'\$5\$(?:rounds=\d+\$)?[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{43}', 'hashcat_mode': 7400, 'john_format': 'sha256crypt', 'ingest': True, 'identify': True},
+    'md5_crypt_hash': {'name': 'MD5 Crypt', 'regex': r'\$1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}', 'hashcat_mode': 500, 'john_format': 'md5crypt', 'ingest': True, 'identify': True},
+    'bcrypt_hash': {'name': 'bcrypt', 'regex': r'\$2[aby]?\$\d{1,2}\$[./A-Za-z0-9]{53}', 'hashcat_mode': 3200, 'john_format': 'bcrypt', 'ingest': True, 'identify': True},
+    # des_crypt removed: \b[./A-Za-z0-9]{13}\b matches any 13-char word (false positives)
 
     # Modern password hashes
-    'argon2_hash': re.compile(r'\$argon2(i|d|id)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+'),
-    'scrypt_hash': re.compile(r'\$scrypt\$[A-Za-z0-9+/=]+'),
-    'yescrypt_hash': re.compile(r'\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+'),  # yescrypt (newer Linux)
+    'argon2_hash': {'name': 'Argon2', 'regex': r'\$argon2(i|d|id)\$v=\d+\$m=\d+,t=\d+,p=\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+', 'hashcat_mode': 34000, 'john_format': 'argon2', 'ingest': True, 'identify': True},
+    'scrypt_hash': {'name': 'scrypt', 'regex': r'\$scrypt\$[A-Za-z0-9+/=]+', 'hashcat_mode': 8900, 'john_format': 'scrypt', 'ingest': True, 'identify': True},
+    'yescrypt_hash': {'name': 'yescrypt', 'regex': r'\$y\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+', 'hashcat_mode': None, 'john_format': 'crypt', 'ingest': True, 'identify': True},
 
     # Database hashes
-    'mysql_hash': re.compile(r'\*[A-F0-9]{40}'),
+    'mysql_hash': {'name': 'MySQL 4.1+', 'regex': r'\*[A-F0-9]{40}', 'hashcat_mode': 300, 'john_format': 'mysql-sha1', 'ingest': True, 'identify': True},
     # mysql_old_hash removed: 16 hex chars appear too frequently in normal content
-    'mssql_hash': re.compile(r'0x0100[A-Fa-f0-9]{88}'),  # MSSQL 2005+
-    'postgres_md5_hash': re.compile(r'md5[a-f0-9]{32}'),  # PostgreSQL MD5
+    'mssql_hash': {'name': 'MSSQL 2005', 'regex': r'0x0100[A-Fa-f0-9]{88}', 'hashcat_mode': 132, 'john_format': 'mssql05', 'ingest': True, 'identify': True},
+    'postgres_md5_hash': {'name': 'PostgreSQL MD5', 'regex': r'md5[a-f0-9]{32}', 'hashcat_mode': 12, 'john_format': 'postgres', 'ingest': True, 'identify': True},
 
     # Windows hashes
-    'ntlm_hash': re.compile(r'\b[A-Fa-f0-9]{32}:[A-Fa-f0-9]{32}\b'),  # LM:NTLM format
-    'ntlm_only_hash': re.compile(r'(?i)(?:ntlm|hash)[:\s]*([A-Fa-f0-9]{32})\b'),  # NTLM only with context
+    'ntlm_hash': {'name': 'NTLM (LM:NTLM)', 'regex': r'\b[A-Fa-f0-9]{32}:[A-Fa-f0-9]{32}\b', 'hashcat_mode': 1000, 'john_format': 'nt', 'ingest': True, 'identify': False},
+    'ntlm_only_hash': {'name': 'NTLM', 'regex': r'(?i)(?:ntlm|hash)[:\s]*([A-Fa-f0-9]{32})\b', 'hashcat_mode': 1000, 'john_format': 'nt', 'ingest': True, 'identify': False},
 
     # Framework-specific
-    'phpass_hash': re.compile(r'\$P\$[./A-Za-z0-9]{31}'),  # WordPress/phpBB
-    'drupal_hash': re.compile(r'\$S\$[./A-Za-z0-9]{52}'),  # Drupal 7+
-    'django_pbkdf2': re.compile(r'pbkdf2_sha256\$\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/=]+'),
-    'laravel_hash': re.compile(r'\$2y\$\d{1,2}\$[./A-Za-z0-9]{53}'),
+    'phpass_hash': {'name': 'phpass (WordPress/phpBB)', 'regex': r'\$P\$[./A-Za-z0-9]{31}', 'hashcat_mode': 400, 'john_format': 'phpass', 'ingest': True, 'identify': True},
+    'drupal_hash': {'name': 'Drupal 7+', 'regex': r'\$S\$[./A-Za-z0-9]{52}', 'hashcat_mode': 7900, 'john_format': 'drupal7', 'ingest': True, 'identify': True},
+    'django_pbkdf2': {'name': 'Django PBKDF2-SHA256', 'regex': r'pbkdf2_sha256\$\d+\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/=]+', 'hashcat_mode': 10000, 'john_format': 'django', 'ingest': True, 'identify': True},
+    'laravel_hash': {'name': 'Laravel (bcrypt)', 'regex': r'\$2y\$\d{1,2}\$[./A-Za-z0-9]{53}', 'hashcat_mode': 3200, 'john_format': 'bcrypt', 'ingest': True, 'identify': True},
 
     # APR1 (Apache htpasswd)
-    'apr1_hash': re.compile(r'\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}'),
+    'apr1_hash': {'name': 'APR1 (Apache md5)', 'regex': r'\$apr1\$[./A-Za-z0-9]{1,8}\$[./A-Za-z0-9]{22}', 'hashcat_mode': 1600, 'john_format': 'md5apr1', 'ingest': True, 'identify': True},
+
+    # Raw hashes - identify-only (too generic to auto-ingest without context, but
+    # the /identify endpoint should still recognise a pasted bare hash).
+    'md5_hash': {'name': 'MD5 / raw', 'regex': r'[a-f0-9]{32}', 'hashcat_mode': 0, 'john_format': 'raw-md5', 'ingest': False, 'identify': True, 'flags': re.IGNORECASE},
+    'sha1_hash': {'name': 'SHA-1 / raw', 'regex': r'[a-f0-9]{40}', 'hashcat_mode': 100, 'john_format': 'raw-sha1', 'ingest': False, 'identify': True, 'flags': re.IGNORECASE},
+    'sha256_hash': {'name': 'SHA-256 / raw', 'regex': r'[a-f0-9]{64}', 'hashcat_mode': 1400, 'john_format': 'raw-sha256', 'ingest': False, 'identify': True, 'flags': re.IGNORECASE},
+    'sha512_hash': {'name': 'SHA-512 / raw', 'regex': r'[a-f0-9]{128}', 'hashcat_mode': 1700, 'john_format': 'raw-sha512', 'ingest': False, 'identify': True, 'flags': re.IGNORECASE},
+}
+
+# Mapping helpers exposed to the API layer.
+HASHCAT_MODES = {k: v['hashcat_mode'] for k, v in HASH_METADATA.items()}
+JOHN_FORMATS = {k: v['john_format'] for k, v in HASH_METADATA.items()}
+
+# Compiled patterns used by file scanning. Raw hashes (md5/sha*) are excluded
+# here because scan_file_for_secrets handles them separately via context search;
+# they remain in HASH_METADATA for the /identify endpoint.
+COMPILED_HASH_PATTERNS = {
+    k: re.compile(v['regex'], v.get('flags', 0))
+    for k, v in HASH_METADATA.items()
+    if v.get('ingest')
 }
 
 # Standalone hash patterns with context
@@ -543,6 +571,161 @@ def check_vulnerabilities(server_header: str) -> List[Dict[str, str]]:
 
     return vulnerabilities
 
+def _add_secret_finding(findings, seen, ftype, value, severity, source_url):
+    """Append a deduplicated finding. Stores the FULL value for downstream
+    validation/ingestion and a truncated `value` for display/transport.
+
+    The previous implementation truncated `value` in place, and auto-ingest then
+    skipped anything containing '...', so every key longer than 50 chars (most
+    modern tokens) was silently dropped before it could be validated.
+    """
+    if not value:
+        return
+    key = (ftype, value)
+    if key in seen:
+        return
+    seen.add(key)
+    display = value if len(value) <= 60 else value[:57] + '...'
+    findings.append({
+        'type': ftype,
+        'value': display,
+        'full_value': value,
+        'severity': severity,
+        'source_url': source_url,
+    })
+
+
+def scan_text_for_secrets(content: str, source_url: str, filename: str = '') -> List[Dict[str, Any]]:
+    """Extract secret findings from a blob of text (file body, inline HTML, or a
+    JS bundle). Pure function over `content` so it can be reused by file scanning
+    and live page/JS scanning alike. Returns a deduplicated findings list."""
+    findings: List[Dict[str, Any]] = []
+    seen = set()
+    filename_lower = filename.lower()
+
+    # Telegram Bot Token
+    for match in COMPILED_TELEGRAM_PATTERN.findall(content):
+        _add_secret_finding(findings, seen, 'telegram_bot_token', match, 'CRITICAL', source_url)
+
+    # AWS Secret Key (context-anchored)
+    for match in COMPILED_AWS_SECRET_PATTERN.findall(content):
+        _add_secret_finding(findings, seen, 'aws_secret_key', match[1], 'CRITICAL', source_url)
+
+    # Patterns only meaningful in clearly sensitive contexts (avoid reporting
+    # JWT/bearer/basic-auth found in arbitrary JS/HTML).
+    sensitive_context_only = {'jwt_token', 'basic_auth', 'bearer_token'}
+    sensitive_filename_indicators = [
+        '.env', 'config', 'secret', 'credential', 'password', 'passwd',
+        'token', 'auth', 'key', '.htpasswd', 'shadow'
+    ]
+    is_sensitive_file = any(ind in filename_lower for ind in sensitive_filename_indicators)
+
+    for key_type, compiled_pattern in COMPILED_API_PATTERNS.items():
+        if key_type in sensitive_context_only and not is_sensitive_file:
+            continue
+        # Use finditer + group(0) so patterns that contain a capturing group
+        # (e.g. stripe sk_(live|test)_…, github (ghu|ghs)_…) yield the FULL key
+        # rather than just the group — otherwise the stored/validated value is
+        # mangled (e.g. 'live') and live validation always fails.
+        for m in compiled_pattern.finditer(content):
+            value = m.group(0)
+            if key_type == 'jwt_token' and len(value) < 50:
+                continue
+            if key_type == 'facebook_access_token' and len(value) < 50:
+                continue
+            severity = 'CRITICAL' if 'private_key' in key_type or 'secret' in key_type else 'HIGH'
+            _add_secret_finding(findings, seen, key_type, value, severity, source_url)
+
+    # Database connection strings
+    for compiled_pattern in COMPILED_DB_PATTERNS:
+        for match in compiled_pattern.findall(content):
+            _add_secret_finding(findings, seen, 'database_connection_string', match, 'HIGH', source_url)
+
+    # Email addresses (aggregate; only noteworthy in bulk)
+    emails = COMPILED_EMAIL_PATTERN.findall(content)
+    if len(emails) > 5:
+        findings.append({
+            'type': 'email_addresses',
+            'value': f'{len(emails)} email addresses found',
+            'full_value': '',
+            'severity': 'LOW',
+            'source_url': source_url,
+        })
+
+    # Structured password hashes
+    for hash_type, compiled_pattern in COMPILED_HASH_PATTERNS.items():
+        matches = compiled_pattern.findall(content)
+        if matches:
+            for match in list(dict.fromkeys(matches))[:10]:
+                value = match[0] if isinstance(match, tuple) else match
+                _add_secret_finding(findings, seen, hash_type, value, 'HIGH', source_url)
+
+    # Standalone raw hashes - require nearby password/hash context to cut FPs
+    for ctx_match in list(COMPILED_STANDALONE_HASH_CONTEXT.finditer(content))[:20]:
+        search_area = content[ctx_match.end():ctx_match.end() + 100]
+        for match in COMPILED_MD5_PATTERN.findall(search_area)[:2]:
+            _add_secret_finding(findings, seen, 'md5_hash', match, 'HIGH', source_url)
+        for match in COMPILED_SHA1_PATTERN.findall(search_area)[:2]:
+            _add_secret_finding(findings, seen, 'sha1_hash', match, 'HIGH', source_url)
+        for match in COMPILED_SHA256_PATTERN.findall(search_area)[:2]:
+            _add_secret_finding(findings, seen, 'sha256_hash', match, 'HIGH', source_url)
+
+    return findings
+
+
+# Sensitive env/config key names worth capturing even when the VALUE has no
+# vendor prefix (e.g. DB_PASSWORD, APP_KEY, MAIL_PASSWORD). Used for explicit
+# single-file/.env scans where generic KEY=VALUE credentials are expected.
+_ENV_SECRET_KEY = re.compile(
+    r'(?im)^[ \t]*(?:export[ \t]+)?'
+    r'([A-Za-z0-9_.]*?'
+    r'(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|APIKEY|ACCESS[_-]?KEY|'
+    r'PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|CREDENTIALS?|DATABASE_URL|DB_URL|DSN|'
+    r'AUTH[_-]?KEY|ENCRYPTION[_-]?KEY|APP[_-]?KEY|SECRET[_-]?KEY))'
+    r'[ \t]*[:=][ \t]*'
+    r'(?:"([^"\n\r]+)"|\'([^\'\n\r]+)\'|([^\n\r#]+?))[ \t]*(?:#.*)?$'
+)
+
+# Obvious placeholders that are not real credentials.
+_ENV_PLACEHOLDERS = {
+    '', 'null', 'none', 'changeme', 'change_me', 'password', 'secret', 'xxx',
+    'xxxx', 'todo', 'example', 'your_password_here', 'your-password', 'test',
+    'true', 'false', '1', '0', 'root', 'admin', 'placeholder',
+}
+
+
+def extract_credential_pairs(content: str, source_url: str) -> List[Dict[str, Any]]:
+    """Extract sensitive KEY=VALUE / KEY: VALUE credential assignments from env /
+    config style text. Complements scan_text_for_secrets (which only matches
+    vendor-prefixed secrets) so generic creds like DB_PASSWORD are still caught
+    on deliberate single-file/.env scans."""
+    findings: List[Dict[str, Any]] = []
+    seen = set()
+    for m in _ENV_SECRET_KEY.finditer(content):
+        key = m.group(1)
+        value = (m.group(2) or m.group(3) or m.group(4) or '').strip()
+        # Strip surrounding quotes/whitespace, ignore placeholders & junk.
+        value = value.strip().strip('"\'').strip()
+        if len(value) < 4 or value.lower() in _ENV_PLACEHOLDERS:
+            continue
+        if value.startswith(('${', '{{', '<', '%')):  # template/interpolation
+            continue
+        dedup_key = (key.lower(), value)
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        display = f'{key}={value}' if len(value) <= 48 else f'{key}={value[:45]}...'
+        findings.append({
+            'type': 'env_credential',
+            'key': key,
+            'value': display,
+            'full_value': value,
+            'severity': 'HIGH',
+            'source_url': source_url,
+        })
+    return findings
+
+
 def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
     """Scan a file for sensitive information using PRE-COMPILED regex patterns for performance."""
     try:
@@ -603,115 +786,7 @@ def scan_file_for_secrets(url: str, filename: str) -> Optional[Dict[str, Any]]:
             return None
 
         content = response.text
-        findings = []
-
-        # Telegram Bot Token (using pre-compiled pattern)
-        telegram_matches = COMPILED_TELEGRAM_PATTERN.findall(content)
-        for match in telegram_matches:
-            findings.append({
-                'type': 'telegram_bot_token',
-                'value': match,
-                'severity': 'CRITICAL',
-                'source_url': url
-            })
-
-        # AWS Secret Key (using pre-compiled pattern with context)
-        aws_secret_matches = COMPILED_AWS_SECRET_PATTERN.findall(content)
-        for match in aws_secret_matches:
-            findings.append({
-                'type': 'aws_secret_key',
-                'value': match[1],
-                'severity': 'CRITICAL',
-                'source_url': url
-            })
-
-        # Patterns that are only meaningful in clearly sensitive file contexts
-        # (avoid reporting JWT/bearer tokens found in arbitrary JS/HTML)
-        sensitive_context_only = {'jwt_token', 'basic_auth', 'bearer_token'}
-        sensitive_filename_indicators = [
-            '.env', 'config', 'secret', 'credential', 'password', 'passwd',
-            'token', 'auth', 'key', '.htpasswd', 'shadow'
-        ]
-        is_sensitive_file = any(ind in filename_lower for ind in sensitive_filename_indicators)
-
-        # Scan using all pre-compiled API patterns
-        for key_type, compiled_pattern in COMPILED_API_PATTERNS.items():
-            # Skip context-sensitive patterns unless file looks like a secrets file
-            if key_type in sensitive_context_only and not is_sensitive_file:
-                continue
-
-            matches = compiled_pattern.findall(content)
-            for match in matches:
-                # Handle tuple matches from patterns with groups
-                value = match[0] if isinstance(match, tuple) else match
-
-                # Additional validation for certain key types
-                if key_type == 'jwt_token' and len(value) < 50:
-                    continue
-
-                # facebook_access_token (EAA...) requires minimum length to reduce FP
-                if key_type == 'facebook_access_token' and len(value) < 50:
-                    continue
-
-                findings.append({
-                    'type': key_type,
-                    'value': value[:50] + '...' if len(value) > 50 else value,
-                    'severity': 'CRITICAL' if 'private_key' in key_type or 'secret' in key_type else 'HIGH',
-                    'source_url': url
-                })
-
-        # Database connection strings (using pre-compiled patterns)
-        for compiled_pattern in COMPILED_DB_PATTERNS:
-            matches = compiled_pattern.findall(content)
-            for match in matches:
-                findings.append({
-                    'type': 'database_connection_string',
-                    'value': match[:50] + '...' if len(match) > 50 else match,
-                    'severity': 'HIGH',
-                    'source_url': url
-                })
-
-        # Email addresses (using pre-compiled pattern)
-        emails = COMPILED_EMAIL_PATTERN.findall(content)
-        if len(emails) > 5:
-            findings.append({
-                'type': 'email_addresses',
-                'value': f'{len(emails)} email addresses found',
-                'severity': 'LOW',
-                'source_url': url
-            })
-
-        # Password hash patterns (using pre-compiled patterns)
-        for hash_type, compiled_pattern in COMPILED_HASH_PATTERNS.items():
-            matches = compiled_pattern.findall(content)
-            if matches:
-                unique_matches = list(set(matches))
-                for match in unique_matches[:10]:
-                    value = match[0] if isinstance(match, tuple) else match
-                    findings.append({
-                        'type': hash_type,
-                        'value': value if len(value) <= 60 else value[:60] + '...',
-                        'severity': 'HIGH',
-                        'source_url': url
-                    })
-
-        # Standalone hashes with context - find context first, then look for hashes nearby
-        context_matches = list(COMPILED_STANDALONE_HASH_CONTEXT.finditer(content))
-        for ctx_match in context_matches[:20]:  # Limit context searches
-            # Look for hashes within 100 chars after the context
-            search_area = content[ctx_match.end():ctx_match.end() + 100]
-
-            md5_matches = COMPILED_MD5_PATTERN.findall(search_area)
-            for match in md5_matches[:2]:
-                findings.append({'type': 'md5_hash', 'value': match, 'severity': 'HIGH', 'source_url': url})
-
-            sha1_matches = COMPILED_SHA1_PATTERN.findall(search_area)
-            for match in sha1_matches[:2]:
-                findings.append({'type': 'sha1_hash', 'value': match, 'severity': 'HIGH', 'source_url': url})
-
-            sha256_matches = COMPILED_SHA256_PATTERN.findall(search_area)
-            for match in sha256_matches[:2]:
-                findings.append({'type': 'sha256_hash', 'value': match, 'severity': 'HIGH', 'source_url': url})
+        findings = scan_text_for_secrets(content, url, filename)
 
         if findings:
             return {
@@ -979,6 +1054,11 @@ TESTABLE_API_KEY_TYPES = {
     'gitlab_ci_token': 'gitlab',
     'groq_api_key': 'groq',
     'cloudflare_token': 'cloudflare',
+    # Newly verifiable providers
+    'slack_token': 'slack',
+    'digitalocean_token': 'digitalocean',
+    'npm_token': 'npm',
+    'google_api': 'google',
 }
 
 
@@ -989,7 +1069,7 @@ def auto_ingest_api_keys(secrets: Dict[str, Any], source_url: str):
 
     for secret in secrets['findings']:
         secret_type = secret.get('type', '')
-        secret_value = secret.get('value', '')
+        secret_value = secret.get('full_value') or secret.get('value', '')
 
         # Skip if not a testable API key type
         if secret_type not in TESTABLE_API_KEY_TYPES:
@@ -1051,34 +1131,9 @@ def auto_ingest_api_keys(secrets: Dict[str, Any], source_url: str):
             print(f"[API KEY] Error testing {key_type} key: {e}")
 
 
-# Hash types that should be auto-ingested
+# Hash types that should be auto-ingested (derived from HASH_METADATA).
 INGESTABLE_HASH_TYPES = {
-    # Unix crypt hashes - HIGH VALUE
-    'sha512_crypt_hash': 'SHA-512 Crypt',
-    'sha256_crypt_hash': 'SHA-256 Crypt',
-    'md5_crypt_hash': 'MD5 Crypt',
-    'bcrypt_hash': 'Bcrypt',
-    'yescrypt_hash': 'Yescrypt',
-
-    # Modern hashes
-    'argon2_hash': 'Argon2',
-    'scrypt_hash': 'Scrypt',
-
-    # Database hashes
-    'mysql_hash': 'MySQL',
-    'mssql_hash': 'MSSQL',
-    'postgres_md5_hash': 'PostgreSQL MD5',
-
-    # Windows hashes
-    'ntlm_hash': 'NTLM',
-    'ntlm_only_hash': 'NTLM',
-
-    # Framework hashes
-    'phpass_hash': 'phpass/WordPress',
-    'drupal_hash': 'Drupal',
-    'django_pbkdf2': 'Django PBKDF2',
-    'laravel_hash': 'Laravel',
-    'apr1_hash': 'APR1/Apache',
+    k: v['name'] for k, v in HASH_METADATA.items() if v.get('ingest')
 }
 
 
@@ -1089,7 +1144,7 @@ def auto_ingest_password_hashes(secrets: Dict[str, Any], source_url: str):
 
     for secret in secrets['findings']:
         secret_type = secret.get('type', '')
-        secret_value = secret.get('value', '')
+        secret_value = secret.get('full_value') or secret.get('value', '')
 
         # Skip if not a hash type we want to ingest
         if secret_type not in INGESTABLE_HASH_TYPES:
@@ -1131,7 +1186,7 @@ def auto_ingest_telegram_tokens(secrets: Dict[str, Any], source_url: str):
 
     for secret in secrets['findings']:
         secret_type = secret.get('type', '')
-        secret_value = secret.get('value', '')
+        secret_value = secret.get('full_value') or secret.get('value', '')
 
         # Only process telegram bot tokens
         if secret_type != 'telegram_bot_token':
@@ -1186,199 +1241,214 @@ def auto_ingest_telegram_tokens(secrets: Dict[str, Any], source_url: str):
                     pass
 
 
-def test_default_credentials(url: str, soup: BeautifulSoup) -> Optional[Dict[str, Any]]:
-    """Test default credentials on login forms with STRICT validation to prevent false positives"""
-    try:
-        # Find login form
-        forms = soup.find_all('form')
-        login_form = None
+def ingest_secret_findings(secrets: Dict[str, Any], source_url: str) -> Dict[str, int]:
+    """Run all auto-ingest pipelines (API keys, password hashes, telegram tokens)
+    for a secrets bundle. Centralizes what used to be three separate calls so
+    inline/JS/git findings get the same treatment as directory-listing files.
 
-        for form in forms:
-            # Check if form has password field
-            password_fields = form.find_all('input', {'type': 'password'})
-            if password_fields:
-                login_form = form
-                break
+    Returns a summary count of how many testable items were handed to each
+    pipeline (validation results land in the respective DB tables)."""
+    summary = {'api_keys': 0, 'hashes': 0, 'telegram': 0}
+    if not secrets or not secrets.get('findings'):
+        return summary
+    findings = secrets['findings']
+    summary['api_keys'] = sum(1 for f in findings if f.get('type') in TESTABLE_API_KEY_TYPES)
+    summary['hashes'] = sum(1 for f in findings if f.get('type') in INGESTABLE_HASH_TYPES)
+    summary['telegram'] = sum(1 for f in findings if f.get('type') == 'telegram_bot_token')
+    auto_ingest_api_keys(secrets, source_url)
+    auto_ingest_password_hashes(secrets, source_url)
+    auto_ingest_telegram_tokens(secrets, source_url)
+    return summary
 
-        if not login_form:
-            return None
 
-        # Extract form action and method
-        form_action = login_form.get('action', '')
-        form_method = login_form.get('method', 'post').lower()
-        target_url = urljoin(url, form_action) if form_action else url
+async def scan_page_and_assets(session: aiohttp.ClientSession, base_url: str,
+                               content: str, soup: BeautifulSoup,
+                               max_scripts: int = 8) -> List[Dict[str, Any]]:
+    """Scan a live page's inline HTML and its linked same-origin JS bundles for
+    secrets. This is where credentials most often leak on normal (non directory
+    listing) sites, so it runs on every discovered page. Returns deduplicated
+    findings across the HTML and all scanned scripts."""
+    findings: List[Dict[str, Any]] = []
+    seen = set()
 
-        # Find username and password field names
-        username_field = None
-        password_field = None
-
-        # Common username field names
-        for name in ['username', 'user', 'login', 'email', 'id', 'name', 'usr']:
-            field = login_form.find('input', {'name': re.compile(name, re.I)})
-            if field and field.get('type', 'text').lower() != 'password':
-                username_field = field.get('name')
-                break
-
-        # Password field
-        pwd_field = login_form.find('input', {'type': 'password'})
-        if pwd_field:
-            password_field = pwd_field.get('name')
-
-        if not username_field or not password_field:
-            return None
-
-        # Test a few common credentials (limit to prevent lockouts)
-        session = requests.Session()
-        session.headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-
-        # STRICT failure indicators - if ANY of these appear, it's a failed login
-        fail_indicators = [
-            'login failed', 'login incorrect', 'authentication failed',
-            'invalid username', 'invalid password', 'invalid credentials',
-            'incorrect username', 'incorrect password', 'incorrect credentials',
-            'wrong username', 'wrong password', 'wrong credentials',
-            'access denied', 'unauthorized', 'authentication error',
-            'bad credentials', 'invalid login', 'failed to login',
-            'failed to authenticate', 'login error', 'auth failed',
-            'could not log in', 'unable to login', 'login unsuccessful',
-            'authentication unsuccessful', 'please try again',
-            'user not found', 'password is incorrect', 'authentication required',
-            'forbidden', 'not authorized', 'denied'
-        ]
-
-        # STRICT success indicators - need multiple of these for confidence
-        success_indicators = [
-            'dashboard', 'welcome back', 'logged in successfully', 'logout',
-            'sign out', 'my account', 'profile', 'settings',
-            'successfully logged', 'login successful', 'welcome,', 'hello,'
-        ]
-
-        # Test only the first 5 most common credentials to avoid lockouts
-        for cred in DEFAULT_CREDENTIALS[:5]:
-            try:
-                data = {
-                    username_field: cred['username'],
-                    password_field: cred['password']
-                }
-
-                # Add any hidden fields
-                hidden_fields = login_form.find_all('input', {'type': 'hidden'})
-                for field in hidden_fields:
-                    field_name = field.get('name')
-                    field_value = field.get('value', '')
-                    if field_name:
-                        data[field_name] = field_value
-
-                if form_method == 'get':
-                    response = session.get(target_url, params=data, timeout=10, verify=False, allow_redirects=False)
-                else:
-                    response = session.post(target_url, data=data, timeout=10, verify=False, allow_redirects=False)
-
-                response_text_lower = response.text.lower()
-
-                # FIRST: Check for ANY failure indicators - if found, immediately skip
-                has_fail_indicator = any(indicator in response_text_lower for indicator in fail_indicators)
-                if has_fail_indicator:
-                    print(f"      [DEBUG] Failed login detected in response for {cred['username']}:{cred['password']}")
-                    time.sleep(0.5)
-                    continue
-
-                # VALIDATION METHOD 1: HTTP Redirect (most common for successful logins)
-                if response.status_code in [301, 302, 303, 307, 308]:
-                    redirect_location = response.headers.get('Location', '')
-                    if not redirect_location:
-                        continue
-
-                    redirect_lower = redirect_location.lower()
-
-                    # STRICT: Reject if redirect goes back to login or error pages
-                    bad_redirects = ['login', 'signin', 'sign-in', 'sign_in', 'auth', 'error', 'fail', 'denied', 'forbidden']
-                    if any(x in redirect_lower for x in bad_redirects):
-                        print(f"      [DEBUG] Redirect to login/error page for {cred['username']}:{cred['password']}")
-                        continue
-
-                    # Follow the redirect to validate
-                    try:
-                        follow_response = session.get(urljoin(url, redirect_location), timeout=10, verify=False)
-                        follow_soup = BeautifulSoup(follow_response.text, 'html.parser')
-                        follow_text_lower = follow_response.text.lower()
-
-                        # STRICT VALIDATION: All must pass
-                        # 1. No login form on redirected page
-                        has_login_form_after = bool(follow_soup.find_all('input', {'type': 'password'}))
-                        if has_login_form_after:
-                            print(f"      [DEBUG] Login form still present after redirect for {cred['username']}:{cred['password']}")
-                            continue
-
-                        # 2. No failure indicators in redirected page
-                        has_fail_in_redirect = any(indicator in follow_text_lower for indicator in fail_indicators)
-                        if has_fail_in_redirect:
-                            print(f"      [DEBUG] Failure indicator found in redirect page for {cred['username']}:{cred['password']}")
-                            continue
-
-                        # 3. At least ONE success indicator must be present
-                        has_success_indicator = any(indicator in follow_text_lower for indicator in success_indicators)
-                        if not has_success_indicator:
-                            print(f"      [DEBUG] No success indicators found after redirect for {cred['username']}:{cred['password']}")
-                            continue
-
-                        # ALL CHECKS PASSED - This is a valid credential
-                        print(f"      [DEBUG] All validation checks passed for {cred['username']}:{cred['password']}")
-                        return {
-                            'credentials_found': True,
-                            'username': cred['username'],
-                            'password': cred['password'],
-                            'credential_type': cred['description'],
-                            'login_url': target_url,
-                            'redirect_location': redirect_location
-                        }
-                    except Exception as e:
-                        print(f"      [DEBUG] Error following redirect: {e}")
-                        continue
-
-                # VALIDATION METHOD 2: No redirect, but content changes (less common)
-                elif response.status_code == 200:
-                    response_soup = BeautifulSoup(response.text, 'html.parser')
-
-                    # STRICT: Must have success indicators
-                    has_success = any(indicator in response_text_lower for indicator in success_indicators)
-                    if not has_success:
-                        continue
-
-                    # STRICT: Login form must disappear
-                    has_login_form = bool(response_soup.find_all('input', {'type': 'password'}))
-                    if has_login_form:
-                        print(f"      [DEBUG] Login form still present for {cred['username']}:{cred['password']}")
-                        continue
-
-                    # STRICT: Response must be substantially different from original
-                    similarity_ratio = len(set(response.text.split()) & set(soup.get_text().split())) / max(len(response.text.split()), 1)
-                    if similarity_ratio > 0.8:  # More than 80% similar = likely same page
-                        print(f"      [DEBUG] Response too similar to original page for {cred['username']}:{cred['password']}")
-                        continue
-
-                    # ALL CHECKS PASSED
-                    print(f"      [DEBUG] All validation checks passed (no redirect) for {cred['username']}:{cred['password']}")
-                    return {
-                        'credentials_found': True,
-                        'username': cred['username'],
-                        'password': cred['password'],
-                        'credential_type': cred['description'],
-                        'login_url': target_url,
-                        'redirect_location': None
-                    }
-
-                # Small delay to avoid triggering rate limits
-                time.sleep(0.5)
-
-            except Exception as e:
-                print(f"      [DEBUG] Exception testing {cred['username']}:{cred['password']}: {e}")
+    def _merge(new_findings):
+        for f in new_findings:
+            key = (f['type'], f.get('full_value') or f.get('value'))
+            if key in seen:
                 continue
+            seen.add(key)
+            findings.append(f)
 
-        return None
+    # Inline HTML (and any inline <script> content lives in here too).
+    _merge(scan_text_for_secrets(content, base_url, filename='index.html'))
 
-    except Exception as e:
-        return None
+    # Linked same-origin .js bundles.
+    base_host = urlparse(base_url).netloc
+    script_urls = []
+    for script in soup.find_all('script', src=True):
+        src = script.get('src')
+        if not src:
+            continue
+        full = urljoin(base_url, src)
+        if urlparse(full).netloc != base_host:  # same-origin only (avoid CDN noise)
+            continue
+        if not full.lower().split('?')[0].endswith('.js'):
+            continue
+        script_urls.append(full)
+        if len(script_urls) >= max_scripts:
+            break
+
+    for js_url in script_urls:
+        try:
+            async with session.get(js_url, timeout=aiohttp.ClientTimeout(total=10), ssl=False) as r:
+                if r.status != 200:
+                    continue
+                cl = r.headers.get('content-length')
+                if cl and int(cl) > 2 * 1024 * 1024:  # skip > 2MB bundles
+                    continue
+                js = await r.text()
+                _merge(scan_text_for_secrets(js, js_url, filename=js_url.split('/')[-1].split('?')[0]))
+        except Exception:
+            continue
+
+    return findings
+
+
+# ============================================================================
+# TECH FINGERPRINTING - lightweight Wappalyzer-style stack detection from
+# response headers + body markers. Not exhaustive, but flags the high-signal
+# frameworks/servers that drive follow-up probes and CVE matching.
+# ============================================================================
+FINGERPRINT_HEADER_SIGNATURES = {
+    'x-powered-by': None,         # report raw value (PHP, Express, ASP.NET, ...)
+    'x-aspnet-version': 'ASP.NET',
+    'x-aspnetmvc-version': 'ASP.NET MVC',
+    'x-generator': None,
+    'x-drupal-cache': 'Drupal',
+    'x-magento-cache-debug': 'Magento',
+    'x-shopify-stage': 'Shopify',
+    'x-jenkins': 'Jenkins',
+}
+
+FINGERPRINT_BODY_SIGNATURES = [
+    ('WordPress', re.compile(r'/wp-(content|includes)/|wp-json', re.IGNORECASE)),
+    ('Drupal', re.compile(r'Drupal\.settings|/sites/(default|all)/', re.IGNORECASE)),
+    ('Joomla', re.compile(r'/media/jui/|com_content|Joomla!', re.IGNORECASE)),
+    ('Magento', re.compile(r'Mage\.Cookies|/skin/frontend/|static/version', re.IGNORECASE)),
+    ('Laravel', re.compile(r'laravel_session|XSRF-TOKEN', re.IGNORECASE)),
+    ('Django', re.compile(r'csrfmiddlewaretoken|__admin_media_prefix__', re.IGNORECASE)),
+    ('React', re.compile(r'data-reactroot|__NEXT_DATA__|_next/static', re.IGNORECASE)),
+    ('Vue.js', re.compile(r'data-v-[0-9a-f]{8}|__vue__', re.IGNORECASE)),
+    ('Angular', re.compile(r'ng-version|ng-app|\[ng-', re.IGNORECASE)),
+    ('jQuery', re.compile(r'jquery(\.min)?\.js', re.IGNORECASE)),
+    ('Bootstrap', re.compile(r'bootstrap(\.min)?\.(css|js)', re.IGNORECASE)),
+    ('phpMyAdmin', re.compile(r'phpMyAdmin|pma_navigation', re.IGNORECASE)),
+    ('Grafana', re.compile(r'grafanaBootData|grafana-app', re.IGNORECASE)),
+    ('Kibana', re.compile(r'kbn-injected-metadata|kibana', re.IGNORECASE)),
+]
+
+
+def fingerprint_technologies(headers: Dict[str, str], content: str, server: str = '') -> List[Dict[str, str]]:
+    """Identify technologies from headers + body. Returns [{name, source, detail}]."""
+    techs = []
+    seen = set()
+
+    def add(name, source, detail=''):
+        if not name or name.lower() in seen:
+            return
+        seen.add(name.lower())
+        techs.append({'name': name, 'source': source, 'detail': detail})
+
+    # Server header
+    if server and server != 'Unknown':
+        add(server.split('/')[0], 'server-header', server)
+
+    # Header signatures (case-insensitive lookup)
+    lower_headers = {k.lower(): v for k, v in headers.items()}
+    for hkey, label in FINGERPRINT_HEADER_SIGNATURES.items():
+        if hkey in lower_headers:
+            val = lower_headers[hkey]
+            add(label or val, f'header:{hkey}', val)
+
+    # Cookie-based hints
+    set_cookie = lower_headers.get('set-cookie', '')
+    if 'PHPSESSID' in set_cookie:
+        add('PHP', 'cookie', 'PHPSESSID')
+    if 'JSESSIONID' in set_cookie:
+        add('Java', 'cookie', 'JSESSIONID')
+    if 'ASP.NET_SessionId' in set_cookie:
+        add('ASP.NET', 'cookie', 'ASP.NET_SessionId')
+
+    # Body signatures (scan a bounded slice for performance)
+    body = content[:200000]
+    for name, pattern in FINGERPRINT_BODY_SIGNATURES:
+        if pattern.search(body):
+            add(name, 'body', '')
+
+    return techs
+
+
+# Common sensitive paths probed on every discovered host. Kept small and
+# high-signal to avoid hammering targets; each is a single GET.
+SENSITIVE_PATH_PROBES = [
+    ('/.env', 'env_file', 'CRITICAL'),
+    ('/.env.local', 'env_file', 'CRITICAL'),
+    ('/.env.production', 'env_file', 'CRITICAL'),
+    ('/config.json', 'config_file', 'HIGH'),
+    ('/.aws/credentials', 'aws_credentials', 'CRITICAL'),
+    ('/.npmrc', 'npmrc', 'HIGH'),
+    ('/.dockercfg', 'docker_config', 'HIGH'),
+    ('/.docker/config.json', 'docker_config', 'HIGH'),
+    ('/docker-compose.yml', 'docker_compose', 'MEDIUM'),
+    ('/wp-config.php.bak', 'wp_config_backup', 'CRITICAL'),
+    ('/.git/config', 'git_config', 'HIGH'),
+    ('/actuator/env', 'spring_actuator', 'CRITICAL'),
+    ('/actuator/health', 'spring_actuator', 'LOW'),
+    ('/server-status', 'apache_status', 'MEDIUM'),
+    ('/phpinfo.php', 'phpinfo', 'HIGH'),
+    ('/.well-known/security.txt', 'security_txt', 'INFO'),
+]
+
+# Markers that indicate a probe response is the real exposed file vs. an HTML
+# error/redirect page that returns 200.
+_PROBE_NEGATIVE_MARKERS = re.compile(r'<!doctype html|<html|<head|404 not found', re.IGNORECASE)
+
+
+async def probe_sensitive_paths(session: aiohttp.ClientSession, base_url: str,
+                                max_findings: int = 16) -> List[Dict[str, Any]]:
+    """Probe a curated list of commonly-exposed sensitive paths. Returns findings
+    only for responses that look like the genuine file (200, non-HTML body for
+    file-type probes)."""
+    findings = []
+    for path, ptype, severity in SENSITIVE_PATH_PROBES[:max_findings]:
+        url = urljoin(base_url, path)
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=6),
+                                   allow_redirects=False, ssl=False) as r:
+                if r.status != 200:
+                    continue
+                body = await r.text(errors='ignore')
+                snippet = body[:4000]
+                # For file-type probes, reject HTML pages (likely SPA/404 handlers).
+                if ptype not in ('spring_actuator', 'phpinfo', 'apache_status', 'security_txt'):
+                    if _PROBE_NEGATIVE_MARKERS.search(snippet):
+                        continue
+                if not body.strip():
+                    continue
+                # Exposed config/credential files frequently contain live secrets.
+                secret_findings = scan_text_for_secrets(body[:200000], url, filename=path)
+                findings.append({
+                    'type': ptype,
+                    'path': path,
+                    'url': url,
+                    'severity': severity,
+                    'preview': snippet[:300],
+                    'secrets': secret_findings,
+                })
+        except Exception:
+            continue
+    return findings
+
 
 class DirectoryCrawler:
     def __init__(self, base_url: str, max_depth: int = 3):
@@ -1745,7 +1815,7 @@ def send_discord_notification(findings: List[Dict[str, Any]], url: str,
         print(f"[ERROR] Discord notification failed: {e}")
 
 class DeepWebScanner:
-    def __init__(self, ports=None, callback=None, test_credentials=False):
+    def __init__(self, ports=None, callback=None):
         self.results = []
         self.stats = {
             'total_scanned': 0,
@@ -1757,9 +1827,8 @@ class DeepWebScanner:
         }
         self.ports = ports or [80, 443, 3000, 3128, 5000, 8080, 8081, 8443, 4434]
         self.callback = callback
-        self.test_credentials = test_credentials
         self.running = False
-        
+
     def check_port(self, ip: str, port: int) -> bool:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -1899,17 +1968,8 @@ class DeepWebScanner:
                     result['secrets']['findings'].extend(git_exposure['potential_secrets'])
                     result['secrets']['total_secrets'] += len(git_exposure['potential_secrets'])
 
-            # Test default credentials if login form is present AND testing is enabled
-            if has_login and self.test_credentials:
-                print(f"[LOGIN] Testing default credentials on {url}...")
-                cred_result = test_default_credentials(url, soup)
-                if cred_result:
-                    result['default_credentials'] = cred_result
-                    print(f"[CREDS FOUND] {url} - {cred_result['username']}:{cred_result['password']} ({cred_result['credential_type']})")
-                    if cred_result.get('redirect_location'):
-                        print(f"              Redirects to: {cred_result['redirect_location']}")
-            elif has_login and not self.test_credentials:
-                print(f"[LOGIN] Login form found at {url} (credential testing disabled)")
+            if has_login:
+                print(f"[LOGIN] Login form found at {url}")
             
             if is_dir_listing:
                 result['is_directory_listing'] = True
@@ -2120,7 +2180,7 @@ class AsyncDeepWebScanner:
     This can scan 5-10x faster than the synchronous version.
     """
 
-    def __init__(self, ports=None, callback=None, test_credentials=False, max_concurrent=200):
+    def __init__(self, ports=None, callback=None, max_concurrent=200, vuln_checks=None):
         self.results = []
         self.stats = {
             'total_scanned': 0,
@@ -2133,8 +2193,9 @@ class AsyncDeepWebScanner:
         }
         self.ports = ports or [80, 443, 3000, 3128, 5000, 8080, 8081, 8443, 4434]
         self.callback = callback
-        self.test_credentials = test_credentials
         self.max_concurrent = max_concurrent
+        # Which active vuln probes to run: None = all, set/list = subset, [] = none.
+        self.vuln_checks = vuln_checks
         self.running = False
         self.semaphore = None
 
@@ -2195,9 +2256,14 @@ class AsyncDeepWebScanner:
 
                 # Active CVE probes (run in thread pool to avoid blocking async loop)
                 loop = asyncio.get_event_loop()
-                active_findings = await loop.run_in_executor(
-                    None, run_active_probes, url, server, title_text, content[:4000]
-                )
+                if self.vuln_checks is not None and len(self.vuln_checks) == 0:
+                    active_findings = []  # vuln checks disabled for this scan
+                else:
+                    active_findings = await loop.run_in_executor(
+                        None,
+                        lambda: run_active_probes(url, server, title_text,
+                                                  content[:4000], enabled=self.vuln_checks)
+                    )
                 if active_findings:
                     print(f"[PROBE] {url} - {len(active_findings)} active probe finding(s)")
                     confirmed_findings = [f for f in active_findings if f.get('confirmed')]
@@ -2240,6 +2306,46 @@ class AsyncDeepWebScanner:
                     'category': category
                 }
 
+                # Aggregate secrets discovered through all channels (inline/JS,
+                # git, exposed paths) into a single deduplicated bundle, then
+                # auto-ingest at the end.
+                aggregated_secrets = []
+                agg_seen = set()
+
+                def _collect_secrets(new_findings):
+                    for f in new_findings:
+                        key = (f.get('type'), f.get('full_value') or f.get('value'))
+                        if key in agg_seen:
+                            continue
+                        agg_seen.add(key)
+                        aggregated_secrets.append(f)
+
+                # Tech fingerprinting (headers + body).
+                technologies = fingerprint_technologies(dict(response.headers), content, server)
+                if technologies:
+                    result['technologies'] = technologies
+
+                # Inline HTML + linked same-origin JS secret scanning.
+                try:
+                    inline_findings = await scan_page_and_assets(session, url, content, soup)
+                    _collect_secrets(inline_findings)
+                except Exception as e:
+                    print(f"[INLINE SCAN] Error for {url}: {e}")
+
+                # Sensitive path probes (.env, actuator, backups, ...).
+                try:
+                    exposed = await probe_sensitive_paths(session, url)
+                    if exposed:
+                        result['exposed_paths'] = [
+                            {k: v for k, v in e.items() if k != 'secrets'} for e in exposed
+                        ]
+                        result['has_exposed_paths'] = True
+                        for e in exposed:
+                            _collect_secrets(e.get('secrets', []))
+                        print(f"[EXPOSED] {url} - {len(exposed)} sensitive path(s)")
+                except Exception as e:
+                    print(f"[PATH PROBE] Error for {url}: {e}")
+
                 # Async git exposure check
                 git_exposure = await async_check_git_exposure(session, url)
                 if git_exposure and git_exposure.get('exposed'):
@@ -2249,11 +2355,16 @@ class AsyncDeepWebScanner:
                     self.stats['git_exposures'] += 1
 
                     if git_exposure.get('potential_secrets'):
-                        result['secrets'] = {
-                            'total_secrets': len(git_exposure['potential_secrets']),
-                            'findings': git_exposure['potential_secrets']
-                        }
-                        result['has_secrets'] = True
+                        _collect_secrets(git_exposure['potential_secrets'])
+
+                # Persist + ingest aggregated secrets from inline/JS/path/git.
+                if aggregated_secrets:
+                    result['has_secrets'] = True
+                    result['secrets'] = {
+                        'total_secrets': len(aggregated_secrets),
+                        'findings': aggregated_secrets,
+                    }
+                    ingest_secret_findings(result['secrets'], url)
 
                 # If directory listing, crawl it for interesting files
                 if is_dir_listing:
@@ -2265,17 +2376,17 @@ class AsyncDeepWebScanner:
                         result['findings'] = findings
                         result['findings_count'] = len(findings)
 
-                        # Aggregate secrets from all findings
-                        all_secrets = []
+                        # Merge directory-file secrets into anything already found
+                        # via inline/JS/path/git scanning (don't clobber).
                         for finding in findings:
                             if finding.get('has_secrets') and finding.get('secrets'):
-                                all_secrets.extend(finding['secrets']['findings'])
+                                _collect_secrets(finding['secrets']['findings'])
 
-                        if all_secrets:
+                        if aggregated_secrets:
                             result['has_secrets'] = True
                             result['secrets'] = {
-                                'total_secrets': len(all_secrets),
-                                'findings': all_secrets
+                                'total_secrets': len(aggregated_secrets),
+                                'findings': aggregated_secrets,
                             }
 
                         self.stats['interesting_findings'] += len(findings)
@@ -2307,7 +2418,11 @@ class AsyncDeepWebScanner:
                 has_active_findings = len(active_findings) > 0
                 has_git = result.get('has_git_exposure', False)
                 has_findings = result.get('findings_count', 0) > 0
-                is_interesting = has_vulns or has_active_findings or has_login or is_dir_listing or has_git or has_findings
+                has_secrets = result.get('has_secrets', False)
+                has_exposed = result.get('has_exposed_paths', False)
+                is_interesting = (has_vulns or has_active_findings or has_login or
+                                  is_dir_listing or has_git or has_findings or
+                                  has_secrets or has_exposed)
 
                 if not is_interesting:
                     return None

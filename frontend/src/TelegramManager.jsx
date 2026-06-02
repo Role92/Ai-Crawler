@@ -234,12 +234,12 @@ const TelegramManager = () => {
   };
 
   return (
-    <div className="text-white p-6">
+    <div className="page">
       <ToastContainer />
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <div className="mb-6">
-          <h1 className="text-3xl font-bold text-white mb-2">Telegram Token Manager</h1>
-          <p className="text-slate-400">Manage and monitor Telegram bot tokens</p>
+          <h1 className="page-title">Telegram Token Manager</h1>
+          <p className="page-subtitle">Manage and monitor Telegram bot tokens</p>
         </div>
 
         {/* Add Token Section */}

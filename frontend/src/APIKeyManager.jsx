@@ -166,15 +166,15 @@ const APIKeyManager = () => {
   });
 
   return (
-    <div className="text-white p-6">
+    <div className="page">
       <ToastContainer />
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
 
         {/* Header */}
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
           <div>
-            <h1 className="text-3xl font-bold text-white mb-1">🔑 API Key Manager</h1>
-            <p className="text-slate-400">Store, test, and manage API keys found during scans</p>
+            <h1 className="page-title">API Key Manager</h1>
+            <p className="page-subtitle">Store, test, and manage API keys found during scans</p>
           </div>
           <button
             onClick={purgeInvalid}

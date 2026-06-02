@@ -7,6 +7,9 @@ const PasswordHashManager = () => {
   const [loading, setLoading] = useState(false);
   const [crackingHashId, setCrackingHashId] = useState(null);
   const [plaintextInput, setPlaintextInput] = useState('');
+  const [crackJobs, setCrackJobs] = useState({});      // hashId -> status string
+  const [hashModes, setHashModes] = useState({});       // backend source of truth
+  const [crackingAvailable, setCrackingAvailable] = useState(false);
   const { showError, showSuccess, ToastContainer } = useToast();
 
   // Form state
@@ -44,25 +47,26 @@ const PasswordHashManager = () => {
     { value: 'other', label: 'Other' }
   ];
 
-  // Hashcat mode mappings for common hash types
-  const hashcatModes = {
-    'sha512_crypt_hash': '1800',
-    'sha256_crypt_hash': '7400',
-    'md5_crypt_hash': '500',
-    'bcrypt_hash': '3200',
-    'blowfish_crypt_hash': '3200',
-    'mysql_hash': '300',
-    'ntlm_hash': '1000',
-    'phpass_hash': '400',
-    'drupal_hash': '7900',
-    'md5_hash': '0',
-    'sha1_hash': '100',
-    'sha256_hash': '1400',
-    'apr1_hash': '1600',
-  };
+  // Hashcat modes come from the backend (single source of truth) — see
+  // /api/hashes/modes. Falls back to {} until loaded.
+  const hashcatModes = hashModes;
 
   useEffect(() => {
     loadHashes();
+    // Load backend hash-mode map + cracking-engine availability once.
+    fetch('/api/hashes/modes')
+      .then(r => r.json())
+      .then(d => {
+        if (d.success) {
+          const modeMap = {};
+          Object.entries(d.modes).forEach(([k, v]) => {
+            if (v.hashcat_mode != null) modeMap[k] = String(v.hashcat_mode);
+          });
+          setHashModes(modeMap);
+          setCrackingAvailable(!!d.cracking_available);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const loadHashes = async () => {
@@ -132,6 +136,49 @@ const PasswordHashManager = () => {
       }
     } catch (err) {
       showError('Failed to mark hash as cracked');
+    }
+  };
+
+  // Auto-crack via the backend (hashcat/john) with status polling.
+  const autoCrack = async (hashId) => {
+    try {
+      const res = await fetch(`/api/hashes/${hashId}/crack-start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      const data = await res.json();
+      if (!data.started) {
+        showError(data.error || 'Could not start crack job');
+        return;
+      }
+      setCrackJobs(prev => ({ ...prev, [hashId]: 'running' }));
+      const engine = data.hashcat_mode != null ? `hashcat -m ${data.hashcat_mode}` : `john ${data.john_format}`;
+      showSuccess(`Cracking started (${engine})`);
+
+      const poll = setInterval(async () => {
+        try {
+          const s = await (await fetch(`/api/hashes/${hashId}/crack-status`)).json();
+          setCrackJobs(prev => ({ ...prev, [hashId]: s.status }));
+          if (['cracked', 'exhausted', 'unsupported', 'error', 'timeout'].includes(s.status)) {
+            clearInterval(poll);
+            if (s.status === 'cracked') {
+              showSuccess(`Cracked: ${s.plaintext}`);
+              loadHashes();
+            } else if (s.status === 'exhausted') {
+              showError('Wordlist exhausted — not found');
+            } else if (s.status === 'unsupported') {
+              showError('No cracking engine supports this hash type');
+            } else {
+              showError(`Crack ${s.status}: ${s.error || ''}`);
+            }
+          }
+        } catch (e) {
+          clearInterval(poll);
+        }
+      }, 2500);
+    } catch (e) {
+      showError('Failed to start crack job');
     }
   };
 
@@ -212,12 +259,12 @@ const PasswordHashManager = () => {
   });
 
   return (
-    <div className="text-white p-6">
+    <div className="page">
       <ToastContainer />
-      <div className="max-w-7xl mx-auto">
+      <div className="w-full">
         <div className="mb-6">
-          <h1 className="text-3xl font-bold text-white mb-2">#️⃣ Password Hash Manager</h1>
-          <p className="text-slate-400">Store and track password hashes found during scans</p>
+          <h1 className="page-title">Password Hash Manager</h1>
+          <p className="page-subtitle">Store, identify, and crack password hashes found during scans</p>
         </div>
 
         {/* Summary Cards */}
@@ -415,6 +462,16 @@ const PasswordHashManager = () => {
                           className="px-3 py-1 bg-green-700 hover:bg-green-600 text-white rounded text-xs transition"
                         >
                           {crackingHashId === hash.id ? 'Cancel' : 'Cracked?'}
+                        </button>
+                      )}
+                      {hash.is_cracked !== 1 && hash.is_cracked !== true && crackingAvailable && (
+                        <button
+                          onClick={() => autoCrack(hash.id)}
+                          disabled={crackJobs[hash.id] === 'running'}
+                          className="px-3 py-1 bg-purple-700 hover:bg-purple-600 disabled:opacity-50 text-white rounded text-xs transition"
+                          title="Auto-crack with hashcat/john using the built-in wordlist"
+                        >
+                          {crackJobs[hash.id] === 'running' ? 'Cracking…' : 'Crack'}
                         </button>
                       )}
                       <button

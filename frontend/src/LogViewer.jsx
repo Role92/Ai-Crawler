@@ -103,13 +103,11 @@ const LogViewer = () => {
   };
 
   return (
-    <div className="text-white p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-red-400 to-orange-400 bg-clip-text text-transparent">
-            System Logs
-          </h1>
-          <p className="text-slate-400">Monitor errors, warnings, and system events</p>
+    <div className="page">
+      <div className="w-full">
+        <div className="mb-6">
+          <h1 className="page-title">System Logs</h1>
+          <p className="page-subtitle">Monitor errors, warnings, and system events</p>
         </div>
 
         {/* Statistics */}

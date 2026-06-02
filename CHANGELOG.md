@@ -4,6 +4,48 @@ All notable changes to Deep Web Scanner are documented here.
 
 ---
 
+## [3.0] – 2026-06-02
+
+### Added – Frontend / Build
+- **Vite build system** – replaced the deprecated Create React App; dev start <1 s, production bundle split into per-tab lazy-loaded chunks (`React.lazy` + `Suspense`)
+- **Precompiled Tailwind** – dropped the runtime `cdn.tailwindcss.com` script (a ~300 KB blocking download) for a build-time PostCSS pipeline; emitted CSS is ~6 KB gzipped
+- **Refined-dark UI redesign** – full visual overhaul of all 9 pages: shared design-system component layer (`index.css`), new sidebar + sticky topbar with live scan status, card-based layouts, themed scrollbars
+- **nginx gzip + immutable asset caching**; **FastAPI `GZipMiddleware`** for JSON responses
+
+### Added – Scanner / Detection
+- **Selectable vuln checks** – "Check for Vulnerabilities" checkbox panel in the scan config; `GET /api/vuln-checks` lists them; the `vuln_checks` scan parameter runs all / a subset / none
+- **Single-IP scan field** – target-mode selector (Input file / IP range / Single IPs); `single_ips` scan parameter
+- **Inline + linked-JS secret scanning** – every discovered page's HTML and same-origin `.js` bundles are scanned for secrets (`scan_text_for_secrets`, `scan_page_and_assets`), not just directory listings
+- **Tech fingerprinting** – Wappalyzer-lite stack detection (headers + body) exposed as `technologies` per result
+- **Sensitive-path probes** – `.env`, `/actuator/env`, `/.git/config`, `wp-config.php.bak`, etc. exposed as `exposed_paths`; leaked file bodies are scanned for secrets and auto-ingested
+- **Generic env/config credential extraction** (`extract_credential_pairs`) – captures `DB_PASSWORD`, `APP_KEY`, `MAIL_PASSWORD`, `DATABASE_URL`, … even when the value has no vendor prefix
+- **12 new RCE / LFI active probes for widely-deployed software:** Apache HTTP path traversal (CVE-2021-41773), PHPUnit eval-stdin (CVE-2017-9841), ThinkPHP invokefunction (CVE-2018-20062), Apache Struts2 OGNL (CVE-2017-5638), Oracle WebLogic wls-wsat (CVE-2017-10271), Spring Boot Actuator heapdump/env, Laravel Ignition (CVE-2021-3129), Citrix ADC/Gateway (CVE-2019-19781), F5 BIG-IP TMUI (CVE-2020-5902), Metabase setup-token (CVE-2023-38646), GitLab ExifTool (CVE-2021-22205), Grafana plugin LFI (CVE-2021-43798) — all non-destructive detection (read-only file reads, benign markers, header-reflection proofs)
+
+### Added – Hashes
+- **Hash identification** – `POST /api/hashes/identify` (name-that-hash style) returns candidate types with hashcat `-m` mode and John format
+- **Centralized `HASH_METADATA`** – single source of truth for regex + hashcat mode + John format; `GET /api/hashes/modes` (frontend no longer hardcodes modes)
+- **Hash cracking** – hashcat (CPU via POCL OpenCL) primary + John the Ripper fallback; background jobs with status polling (`POST /api/hashes/{id}/crack-start`, `GET /api/hashes/{id}/crack-status`); built-in wordlist (override with `CRACK_WORDLIST`); "Crack" button in the Hash Manager
+
+### Added – API Keys
+- **Expanded live validators** – added Slack, DigitalOcean, npm, and Google API testers (now 14 providers)
+
+### Changed
+- **Credentials page URL scanner** now detects generic `.env`/config credentials (not only vendor-prefixed keys) and **ingests found API keys into the API Keys tab with live validation** (hashes → Hashes, Telegram tokens → Telegram); response reports an ingestion summary
+- **WebSocket URL** is now origin-relative (`wss://` under HTTPS) so it routes through nginx / the dev proxy instead of a hardcoded `:8000`
+- **Status polling** only re-renders when stats actually change (was re-rendering the whole app every 2 s)
+- Backend image now installs `john` + `hashcat` + `pocl-opencl-icd`
+
+### Fixed
+- **Long secrets were silently dropped** – values >50 chars were truncated to `…`, and auto-ingest skipped anything containing `…`, so most modern keys (OpenAI project, Anthropic, Groq, GitHub fine-grained, SendGrid, …) were detected but never stored or validated; findings now carry an untruncated `full_value`
+- **Capturing-group key mangling** – patterns with a group (Stripe `sk_(live|test)_…`, GitHub `(ghu|ghs)_…`) returned only the group (e.g. `live`); full key value is now preserved, so live validation works
+- **`$6$rounds=N$` crypt variant** now identified by the hash detector
+- Finding deduplication across the detection pipeline
+
+### Removed
+- **Default credential testing** – removed `test_default_credentials()`, the `test_credentials` scan parameter, the Scanner-page checkbox, and the "Default Creds" results filter
+
+---
+
 ## [2.1] – 2026-05-08 *(in progress)*
 
 ### Added

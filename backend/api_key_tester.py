@@ -519,6 +519,112 @@ class APIKeyTester:
                 'error': str(e)
             }
 
+    @staticmethod
+    def test_slack_token(token: str) -> Dict[str, Any]:
+        """Test Slack token via auth.test (works for bot/user/app tokens)"""
+        try:
+            response = requests.post(
+                'https://slack.com/api/auth.test',
+                headers={'Authorization': f'Bearer {token}'},
+                timeout=10
+            )
+            data = response.json()
+            if data.get('ok'):
+                return {
+                    'valid': True,
+                    'info': {
+                        'team': data.get('team'),
+                        'user': data.get('user'),
+                        'team_id': data.get('team_id'),
+                    },
+                    'error': None
+                }
+            return {'valid': False, 'info': None, 'error': data.get('error', 'invalid_auth')}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_digitalocean_token(token: str) -> Dict[str, Any]:
+        """Test DigitalOcean personal access token via /v2/account"""
+        try:
+            response = requests.get(
+                'https://api.digitalocean.com/v2/account',
+                headers={'Authorization': f'Bearer {token}'},
+                timeout=10
+            )
+            if response.status_code == 200:
+                account = response.json().get('account', {})
+                return {
+                    'valid': True,
+                    'info': {
+                        'email': account.get('email'),
+                        'status': account.get('status'),
+                        'droplet_limit': account.get('droplet_limit'),
+                    },
+                    'error': None
+                }
+            elif response.status_code == 401:
+                return {'valid': False, 'info': None, 'error': 'Invalid token'}
+            return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_npm_token(token: str) -> Dict[str, Any]:
+        """Test npm access token via registry whoami"""
+        try:
+            response = requests.get(
+                'https://registry.npmjs.org/-/whoami',
+                headers={'Authorization': f'Bearer {token}'},
+                timeout=10
+            )
+            if response.status_code == 200:
+                return {
+                    'valid': True,
+                    'info': {'username': response.json().get('username')},
+                    'error': None
+                }
+            elif response.status_code in (401, 403):
+                return {'valid': False, 'info': None, 'error': 'Invalid token'}
+            return {'valid': False, 'info': None, 'error': f'HTTP {response.status_code}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
+    @staticmethod
+    def test_google_api_key(api_key: str) -> Dict[str, Any]:
+        """Test a Google API (AIza...) key against the Geocoding API.
+
+        A revoked/invalid key yields status REQUEST_DENIED; a live key yields OK
+        or a quota/billing status, both of which confirm the key authenticates.
+        """
+        try:
+            response = requests.get(
+                'https://maps.googleapis.com/maps/api/geocode/json',
+                params={'address': 'New York', 'key': api_key},
+                timeout=10
+            )
+            data = response.json()
+            status = data.get('status')
+            if status == 'REQUEST_DENIED':
+                return {'valid': False, 'info': None, 'error': data.get('error_message', 'Request denied')}
+            if status in ('OK', 'ZERO_RESULTS', 'OVER_QUERY_LIMIT', 'OVER_DAILY_LIMIT'):
+                return {
+                    'valid': True,
+                    'info': {'api': 'geocoding', 'status': status},
+                    'error': None
+                }
+            return {'valid': None, 'info': None, 'error': f'Unexpected status: {status}'}
+        except requests.exceptions.Timeout:
+            return {'valid': None, 'info': None, 'error': 'Request timed out'}
+        except Exception as e:
+            return {'valid': None, 'info': None, 'error': str(e)}
+
     @classmethod
     def auto_detect_key(cls, api_key: str) -> Dict[str, Any]:
         """Try all testers to identify an unknown key type"""
@@ -564,6 +670,15 @@ class APIKeyTester:
             'groq_api_key': cls.test_groq_key,
             'cloudflare': cls.test_cloudflare_token,
             'cloudflare_token': cls.test_cloudflare_token,
+            # Newly added providers
+            'slack': cls.test_slack_token,
+            'slack_token': cls.test_slack_token,
+            'digitalocean': cls.test_digitalocean_token,
+            'digitalocean_token': cls.test_digitalocean_token,
+            'npm': cls.test_npm_token,
+            'npm_token': cls.test_npm_token,
+            'google': cls.test_google_api_key,
+            'google_api': cls.test_google_api_key,
         }
 
         tester = testers.get(key_type.lower())
@@ -591,6 +706,10 @@ class APIKeyTester:
             'gitlab',
             'groq',
             'cloudflare',
+            'slack',
+            'digitalocean',
+            'npm',
+            'google',
         ]
 
 

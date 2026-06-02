@@ -1,10 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
-import TelegramManager from './TelegramManager';
-import DatabaseQuery from './DatabaseQuery';
-import SMBScanner from './SMBScanner';
-import APIKeyManager from './APIKeyManager';
-import PasswordHashManager from './PasswordHashManager';
-import LogViewer from './LogViewer';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+
+// Manager tabs are code-split: only the active view's chunk is fetched, keeping
+// the initial scanner load small.
+const TelegramManager = lazy(() => import('./TelegramManager'));
+const DatabaseQuery = lazy(() => import('./DatabaseQuery'));
+const SMBScanner = lazy(() => import('./SMBScanner'));
+const APIKeyManager = lazy(() => import('./APIKeyManager'));
+const PasswordHashManager = lazy(() => import('./PasswordHashManager'));
+const LogViewer = lazy(() => import('./LogViewer'));
 
 const PlayIcon = () => <span>▶</span>;
 const StopIcon = () => <span>■</span>;
@@ -78,13 +81,11 @@ const CredentialsView = () => {
   const configFiles = credData?.config_files || [];
 
   return (
-    <div className="text-white p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-green-400 to-emerald-400 bg-clip-text text-transparent">
-            🔐 Credentials &amp; Config Files
-          </h1>
-          <p className="text-slate-400">Default credentials found by the scanner + full content of intercepted config files</p>
+    <div className="page">
+      <div className="w-full">
+        <div className="mb-6">
+          <h1 className="page-title">Credentials &amp; Config Files</h1>
+          <p className="page-subtitle">Credentials and full content of config files intercepted during scans</p>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
@@ -135,6 +136,19 @@ const CredentialsView = () => {
                       <div className="text-sm font-semibold text-red-400 mb-2">
                         ⚠️ {scanResult.secrets.total_secrets} secrets found – saved to Config Files
                       </div>
+                      {scanResult.ingested && (scanResult.ingested.api_keys > 0 || scanResult.ingested.hashes > 0 || scanResult.ingested.telegram > 0) && (
+                        <div className="mb-2 flex flex-wrap gap-2 text-xs">
+                          {scanResult.ingested.api_keys > 0 && (
+                            <span className="badge-success">→ {scanResult.ingested.api_keys} API key(s) sent to API Keys tab &amp; validated</span>
+                          )}
+                          {scanResult.ingested.hashes > 0 && (
+                            <span className="badge-info">→ {scanResult.ingested.hashes} hash(es) → Hashes</span>
+                          )}
+                          {scanResult.ingested.telegram > 0 && (
+                            <span className="badge-info">→ {scanResult.ingested.telegram} Telegram token(s)</span>
+                          )}
+                        </div>
+                      )}
                       <div className="space-y-1">
                         {scanResult.secrets.findings.map((s, i) => (
                           <div key={i} className="bg-red-900/20 border border-red-600/30 rounded px-3 py-1.5 text-xs flex gap-2">
@@ -288,18 +302,28 @@ const DeepWebScanner = () => {
     currentIp: null
   });
   const DEFAULT_CONFIG = {
+    targetMode: 'file',            // 'file' | 'range' | 'single'
     ipRange: '',
-    useFile: true,
+    singleIps: '',
     inputFile: '/app/input/ip_ranges.txt',
     ports: '80, 443, 8080, 8443, 8000, 3000, 5000, 9000, 81, 8888, 7000, 7070, 8081, 8181, 5001, 8880, 9080, 9090, 4433, 8082, 8083, 8084, 8085, 8086, 8087, 8088, 8089, 8090, 8091, 3001, 3030, 4000, 4200, 4443, 5050, 5500, 6000, 6080, 9443',
     threads: 1400,
-    testCredentials: false
+    vulnChecks: null,              // null = run all checks; array = selected subset
   };
 
   const loadSavedConfig = () => {
     try {
       const saved = localStorage.getItem('scannerConfig');
-      if (saved) return { ...DEFAULT_CONFIG, ...JSON.parse(saved) };
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // Migrate legacy fields (useFile / testCredentials) to targetMode.
+        if (parsed.targetMode === undefined) {
+          parsed.targetMode = parsed.useFile === false ? 'range' : 'file';
+        }
+        delete parsed.useFile;
+        delete parsed.testCredentials;
+        return { ...DEFAULT_CONFIG, ...parsed };
+      }
     } catch {}
     return DEFAULT_CONFIG;
   };
@@ -320,10 +344,28 @@ const DeepWebScanner = () => {
     openDirectory: false,
     login: false,
     sensitiveFiles: false,
-    vulnerabilities: false,
-    defaultCreds: false
+    vulnerabilities: false
   });
+  // Available active vuln checks (loaded from backend) for the scan config.
+  const [vulnCheckOptions, setVulnCheckOptions] = useState([]);
   const ws = useRef(null);
+  // Signature of the last applied stats so polling/WS only re-render on change.
+  const lastStatsSig = useRef('');
+
+  const applyStats = (stats) => {
+    if (!stats) return;
+    const sig = JSON.stringify(stats);
+    if (sig === lastStatsSig.current) return;
+    lastStatsSig.current = sig;
+    setStats({
+      totalScanned: stats.total_scanned || 0,
+      webserversFound: stats.webservers_found || 0,
+      directoryListings: stats.directory_listings || 0,
+      interestingFindings: stats.interesting_findings || 0,
+      currentIpRange: stats.current_ip_range || null,
+      currentIp: stats.current_ip || null,
+    });
+  };
 
   useEffect(() => {
     // Fetch initial scan status and findings from database
@@ -333,16 +375,7 @@ const DeepWebScanner = () => {
         if (response.ok) {
           const data = await response.json();
           setScanning(data.running);
-          if (data.stats) {
-            setStats({
-              totalScanned: data.stats.total_scanned || 0,
-              webserversFound: data.stats.webservers_found || 0,
-              directoryListings: data.stats.directory_listings || 0,
-              interestingFindings: data.stats.interesting_findings || 0,
-              currentIpRange: data.stats.current_ip_range || null,
-              currentIp: data.stats.current_ip || null
-            });
-          }
+          applyStats(data.stats);
         }
       } catch (error) {
         console.error('Failed to fetch scan status:', error);
@@ -374,7 +407,10 @@ const DeepWebScanner = () => {
     fetchResults();
 
     const connectWebSocket = () => {
-      const wsUrl = `ws://${window.location.hostname}:8000/ws`;
+      // Same-origin so it routes through nginx (prod) / Vite proxy (dev) and
+      // upgrades to wss:// automatically under HTTPS.
+      const wsProto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const wsUrl = `${wsProto}://${window.location.host}/ws`;
       ws.current = new WebSocket(wsUrl);
 
       ws.current.onopen = () => {
@@ -385,14 +421,7 @@ const DeepWebScanner = () => {
         const data = JSON.parse(event.data);
         
         if (data.type === 'stats') {
-          setStats({
-            totalScanned: data.data.total_scanned,
-            webserversFound: data.data.webservers_found,
-            directoryListings: data.data.directory_listings,
-            interestingFindings: data.data.interesting_findings,
-            currentIpRange: data.data.current_ip_range,
-            currentIp: data.data.current_ip
-          });
+          applyStats(data.data);
         } else if (data.type === 'result') {
           setResults(prev => [{
             ...data.data,
@@ -420,16 +449,7 @@ const DeepWebScanner = () => {
         if (response.ok) {
           const data = await response.json();
           setScanning(data.running);
-          if (data.stats) {
-            setStats({
-              totalScanned: data.stats.total_scanned || 0,
-              webserversFound: data.stats.webservers_found || 0,
-              directoryListings: data.stats.directory_listings || 0,
-              interestingFindings: data.stats.interesting_findings || 0,
-              currentIpRange: data.stats.current_ip_range || null,
-              currentIp: data.stats.current_ip || null
-            });
-          }
+          applyStats(data.stats);
         }
       } catch (error) {
         // Silently ignore polling errors
@@ -450,14 +470,16 @@ const DeepWebScanner = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ip_range: config.useFile ? null : config.ipRange,
-          input_file: config.useFile ? config.inputFile : null,
-          ports: config.ports.split(',').map(p => parseInt(p.trim())),
+          ip_range: config.targetMode === 'range' ? config.ipRange : null,
+          single_ips: config.targetMode === 'single' ? config.singleIps : null,
+          input_file: config.targetMode === 'file' ? config.inputFile : null,
+          ports: config.ports.split(',').map(p => parseInt(p.trim())).filter(p => !isNaN(p)),
           threads: config.threads,
-          test_credentials: config.testCredentials
+          // null = all checks; otherwise the selected subset (possibly empty = none)
+          vuln_checks: config.vulnChecks
         })
       });
-      
+
       if (response.ok) {
         setScanning(true);
         setResults([]);
@@ -484,6 +506,25 @@ const DeepWebScanner = () => {
       console.error('Failed to stop scan:', error);
     }
   };
+
+  // Vuln-check selection helpers. config.vulnChecks: null = all enabled.
+  const allVulnIds = vulnCheckOptions.map(c => c.id);
+  const enabledVulnIds = config.vulnChecks === null ? allVulnIds : config.vulnChecks;
+  const isVulnEnabled = (id) => config.vulnChecks === null || config.vulnChecks.includes(id);
+  const toggleVulnCheck = (id) => {
+    const current = config.vulnChecks === null ? [...allVulnIds] : [...config.vulnChecks];
+    const next = current.includes(id) ? current.filter(x => x !== id) : [...current, id];
+    // If everything is selected, store null (means "all") so new checks are opt-in by default.
+    updateConfig({ vulnChecks: next.length === allVulnIds.length ? null : next });
+  };
+  const setAllVulnChecks = (on) => updateConfig({ vulnChecks: on ? null : [] });
+
+  useEffect(() => {
+    fetch('/api/vuln-checks')
+      .then(r => r.json())
+      .then(d => setVulnCheckOptions(d.checks || []))
+      .catch(() => {});
+  }, []);
 
   const exportResults = (format) => {
     const data = format === 'json' 
@@ -524,25 +565,27 @@ const DeepWebScanner = () => {
     return colors[category] || 'bg-gray-500/20 text-gray-400 border-gray-500/30';
   };
 
-  const filteredResults = results.filter(r => {
-    const matchesText = r.url.toLowerCase().includes(filterText.toLowerCase()) ||
-      r.title.toLowerCase().includes(filterText.toLowerCase());
+  const filteredResults = useMemo(() => {
+    const q = filterText.toLowerCase();
+    return results.filter(r => {
+      const matchesText = r.url.toLowerCase().includes(q) ||
+        r.title.toLowerCase().includes(q);
 
-    if (!matchesText) return false;
+      if (!matchesText) return false;
 
-    if (activeFilters.all) return true;
+      if (activeFilters.all) return true;
 
-    if (activeFilters.openDirectory && r.is_directory_listing) return true;
-    if (activeFilters.login && r.has_login) return true;
-    if (activeFilters.sensitiveFiles && r.findings_count > 0) return true;
-    if (activeFilters.vulnerabilities && (
-      (r.vulnerabilities && r.vulnerabilities.length > 0) ||
-      (r.active_probe_findings && r.active_probe_findings.length > 0)
-    )) return true;
-    if (activeFilters.defaultCreds && r.default_credentials) return true;
+      if (activeFilters.openDirectory && r.is_directory_listing) return true;
+      if (activeFilters.login && r.has_login) return true;
+      if (activeFilters.sensitiveFiles && r.findings_count > 0) return true;
+      if (activeFilters.vulnerabilities && (
+        (r.vulnerabilities && r.vulnerabilities.length > 0) ||
+        (r.active_probe_findings && r.active_probe_findings.length > 0)
+      )) return true;
 
-    return false;
-  });
+      return false;
+    });
+  }, [results, filterText, activeFilters]);
 
   const toggleFilter = (filterName) => {
     if (filterName === 'all') {
@@ -551,8 +594,7 @@ const DeepWebScanner = () => {
         openDirectory: false,
         login: false,
         sensitiveFiles: false,
-        vulnerabilities: false,
-        defaultCreds: false
+        vulnerabilities: false
       });
     } else {
       setActiveFilters({
@@ -563,7 +605,7 @@ const DeepWebScanner = () => {
     }
   };
 
-  const categoryCounts = {
+  const categoryCounts = useMemo(() => ({
     all: results.length,
     openDirectory: results.filter(r => r.is_directory_listing).length,
     login: results.filter(r => r.has_login).length,
@@ -571,9 +613,8 @@ const DeepWebScanner = () => {
     vulnerabilities: results.filter(r =>
       (r.vulnerabilities && r.vulnerabilities.length > 0) ||
       (r.active_probe_findings && r.active_probe_findings.length > 0)
-    ).length,
-    defaultCreds: results.filter(r => r.default_credentials).length
-  };
+    ).length
+  }), [results]);
 
   const renderVulnsView = () => {
     const confirmedResults = results.filter(r =>
@@ -651,13 +692,11 @@ const DeepWebScanner = () => {
     };
 
     return (
-      <div className="text-white p-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="mb-8">
-            <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-red-400 to-orange-400 bg-clip-text text-transparent">
-              🎯 Vulnerability Findings
-            </h1>
-            <p className="text-slate-400">Active probe results and CVE version matches from the current scan</p>
+      <div className="page">
+        <div className="w-full">
+          <div className="mb-6">
+            <h1 className="page-title">Vulnerability Findings</h1>
+            <p className="page-subtitle">Active probe results and CVE version matches from the current scan</p>
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10">
@@ -749,28 +788,25 @@ const DeepWebScanner = () => {
   };
 
   const renderScannerView = () => (
-    <div className="text-white p-6">
-      <div className="max-w-7xl mx-auto">
-      <div className="mb-8">
-        <h1 className="text-4xl font-bold mb-2 bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
-          Deep Web Scanner Pro
-        </h1>
-        <p className="text-slate-400">Automated Directory Listing Discovery & Sensitive File Detection</p>
-        <p className="text-xs text-yellow-400 mt-1">Showing last 100 findings - use Database Query for full access</p>
+    <div className="page">
+      <div className="mb-6">
+        <h1 className="page-title">Scanner</h1>
+        <p className="page-subtitle">Directory-listing discovery, sensitive-file & secret detection. Showing last 100 findings — use Database for full access.</p>
       </div>
 
         {scanning && stats.currentIpRange && (
-          <div className="bg-gradient-to-r from-purple-500/20 to-pink-500/20 backdrop-blur-sm rounded-lg p-4 mb-6 border border-purple-500/50">
+          <div className="card card-pad mb-6 ring-1 ring-indigo-500/30">
             <div className="flex items-center gap-3">
-              <div className="animate-pulse">
-                <GlobeIcon />
-              </div>
+              <span className="relative flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-indigo-500"></span>
+              </span>
               <div className="flex-1">
-                <div className="text-sm text-slate-400 mb-1">Currently Scanning Range</div>
-                <div className="font-mono font-bold text-purple-300">{stats.currentIpRange}</div>
+                <div className="stat-label">Currently scanning</div>
+                <div className="mono font-bold text-indigo-300">{stats.currentIpRange}</div>
                 {stats.currentIp && (
                   <div className="text-xs text-slate-400 mt-1">
-                    Current IP: <span className="text-purple-400 font-mono">{stats.currentIp}</span>
+                    Current IP: <span className="text-indigo-400 mono">{stats.currentIp}</span>
                   </div>
                 )}
               </div>
@@ -779,270 +815,203 @@ const DeepWebScanner = () => {
         )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
-            <div className="flex items-center justify-between mb-2">
-              <GlobeIcon />
-              <span className="text-2xl font-bold">{stats.totalScanned.toLocaleString()}</span>
-            </div>
-            <div className="text-sm text-slate-400">IPs Scanned</div>
+          <div className="stat-card">
+            <span className="stat-label">IPs Scanned</span>
+            <span className="stat-value">{stats.totalScanned.toLocaleString()}</span>
           </div>
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
-            <div className="flex items-center justify-between mb-2">
-              <GlobeIcon />
-              <span className="text-2xl font-bold">{stats.webserversFound}</span>
-            </div>
-            <div className="text-sm text-slate-400">Sites Found</div>
+          <div className="stat-card">
+            <span className="stat-label">Sites Found</span>
+            <span className="stat-value text-indigo-300">{stats.webserversFound}</span>
           </div>
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
-            <div className="flex items-center justify-between mb-2">
-              <FolderIcon />
-              <span className="text-2xl font-bold">{stats.directoryListings}</span>
-            </div>
-            <div className="text-sm text-slate-400">Open Directories</div>
+          <div className="stat-card">
+            <span className="stat-label">Open Directories</span>
+            <span className="stat-value text-amber-300">{stats.directoryListings}</span>
           </div>
-          <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-4 border border-slate-700">
-            <div className="flex items-center justify-between mb-2">
-              <AlertIcon />
-              <span className="text-2xl font-bold">{stats.interestingFindings}</span>
-            </div>
-            <div className="text-sm text-slate-400">Sensitive Files</div>
+          <div className="stat-card">
+            <span className="stat-label">Sensitive Files</span>
+            <span className="stat-value text-rose-300">{stats.interestingFindings}</span>
           </div>
         </div>
 
-        <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-6 mb-6 border border-slate-700">
-          <h2 className="text-xl font-semibold mb-4">Scan Configuration</h2>
-          
+        <div className="card card-pad mb-6">
+          <h2 className="section-title mb-4">Scan Configuration</h2>
+
+          {/* Target mode selector */}
           <div className="mb-4">
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.useFile}
-                onChange={(e) => updateConfig({useFile: e.target.checked})}
-                className="w-5 h-5"
-                disabled={scanning}
-              />
-              <span className="text-sm font-semibold">Scan from input file (ip_ranges.txt)</span>
-            </label>
+            <label className="label">Target source</label>
+            <div className="inline-flex rounded-xl border border-slate-700 bg-slate-950/40 p-1 gap-1">
+              {[
+                { id: 'file', label: 'Input file' },
+                { id: 'range', label: 'IP range / CIDR' },
+                { id: 'single', label: 'Single IPs' },
+              ].map(m => (
+                <button
+                  key={m.id}
+                  onClick={() => updateConfig({ targetMode: m.id })}
+                  disabled={scanning}
+                  className={`px-4 py-1.5 rounded-lg text-sm font-medium transition disabled:opacity-50 ${
+                    config.targetMode === m.id
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {config.useFile ? (
+            {config.targetMode === 'file' && (
               <div className="md:col-span-2">
-                <label className="block text-sm text-slate-400 mb-2">Input File Path</label>
+                <label className="label">Input file path</label>
                 <input
                   type="text"
                   value={config.inputFile}
-                  onChange={(e) => updateConfig({inputFile: e.target.value})}
-                  className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  onChange={(e) => updateConfig({ inputFile: e.target.value })}
+                  className="input mono"
                   disabled={scanning}
                 />
                 <p className="text-xs text-slate-500 mt-1">
-                  File should contain one IP range per line (format: x.x.x.x-y.y.y.y or x.x.x.x/24)
+                  One IP range per line (x.x.x.x-y.y.y.y or x.x.x.x/24)
                 </p>
               </div>
-            ) : (
+            )}
+            {config.targetMode === 'range' && (
               <div className="md:col-span-2">
-                <label className="block text-sm text-slate-400 mb-2">IP Range</label>
+                <label className="label">IP range</label>
                 <input
                   type="text"
                   value={config.ipRange}
-                  onChange={(e) => updateConfig({ipRange: e.target.value})}
-                  className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                  onChange={(e) => updateConfig({ ipRange: e.target.value })}
+                  className="input mono"
                   placeholder="192.168.1.0-192.168.1.255 or 10.0.0.0/24"
                   disabled={scanning}
                 />
               </div>
             )}
-            
+            {config.targetMode === 'single' && (
+              <div className="md:col-span-2">
+                <label className="label">Single IP address(es)</label>
+                <textarea
+                  rows={2}
+                  value={config.singleIps}
+                  onChange={(e) => updateConfig({ singleIps: e.target.value })}
+                  className="textarea mono"
+                  placeholder="1.2.3.4, 5.6.7.8  (comma, space or newline separated)"
+                  disabled={scanning}
+                />
+                <p className="text-xs text-slate-500 mt-1">Enter one or more individual IPs to scan directly.</p>
+              </div>
+            )}
+
             <div>
-              <label className="block text-sm text-slate-400 mb-2">Ports (comma-separated)</label>
+              <label className="label">Ports (comma-separated)</label>
               <input
                 type="text"
                 value={config.ports}
-                onChange={(e) => updateConfig({ports: e.target.value})}
-                className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                onChange={(e) => updateConfig({ ports: e.target.value })}
+                className="input mono"
                 disabled={scanning}
               />
             </div>
             <div>
-              <label className="block text-sm text-slate-400 mb-2">Concurrent Threads</label>
+              <label className="label">Concurrent threads</label>
               <input
                 type="number"
                 value={config.threads}
-                onChange={(e) => updateConfig({threads: parseInt(e.target.value)})}
-                className="w-full bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
+                onChange={(e) => updateConfig({ threads: parseInt(e.target.value) })}
+                className="input"
                 disabled={scanning}
               />
             </div>
           </div>
 
-          {/* Default Credentials Testing Checkbox */}
-          <div className="mt-4 p-4 bg-yellow-900/20 border border-yellow-600/50 rounded">
-            <label className="flex items-center cursor-pointer">
-              <input
-                type="checkbox"
-                checked={config.testCredentials}
-                onChange={(e) => {
-                  if (e.target.checked) {
-                    // Show confirmation dialog
-                    const confirmed = window.confirm(
-                      '⚠️ WARNING: DEFAULT CREDENTIAL TESTING\n\n' +
-                      'You are about to enable automatic testing of default credentials on discovered login forms.\n\n' +
-                      'This feature will:\n' +
-                      '• Test common username/password combinations (admin/admin, etc.)\n' +
-                      '• Attempt authentication on login pages\n' +
-                      '• May trigger security alerts or account lockouts\n' +
-                      '• Should ONLY be used on systems you own or have explicit permission to test\n\n' +
-                      'LEGAL NOTICE:\n' +
-                      'Unauthorized credential testing may be illegal in your jurisdiction.\n' +
-                      'Ensure you have written authorization before enabling this feature.\n\n' +
-                      'Do you confirm that you have authorization and want to enable credential testing?'
-                    );
-
-                    if (confirmed) {
-                      updateConfig({testCredentials: true});
-                    }
-                  } else {
-                    updateConfig({testCredentials: false});
-                  }
-                }}
-                className="w-5 h-5 text-yellow-500 bg-slate-900 border-yellow-600 rounded focus:ring-yellow-500 focus:ring-2"
-                disabled={scanning}
-              />
-              <span className="ml-3 flex items-center">
-                <KeyIcon />
-                <span className="ml-2 text-sm font-medium text-yellow-300">
-                  Test Default Credentials (Requires Authorization)
+          {/* Vulnerability checks */}
+          <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/40 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <AlertIcon />
+                <span className="text-sm font-semibold text-slate-200">Check for Vulnerabilities</span>
+                <span className="text-xs text-slate-500">
+                  ({enabledVulnIds.length}/{vulnCheckOptions.length} enabled)
                 </span>
-              </span>
-            </label>
-            {config.testCredentials && (
-              <div className="mt-2 pl-8 text-xs text-yellow-200 bg-yellow-900/30 p-2 rounded">
-                <p className="font-semibold">⚠️ Credential Testing Enabled</p>
-                <p className="mt-1">Scanner will test 50+ common credentials on login forms.</p>
-                <p className="mt-1">Ensure you have explicit authorization to perform these tests.</p>
+              </div>
+              <div className="flex gap-2">
+                <button onClick={() => setAllVulnChecks(true)} disabled={scanning}
+                  className="btn-ghost btn-sm">Select all</button>
+                <button onClick={() => setAllVulnChecks(false)} disabled={scanning}
+                  className="btn-ghost btn-sm">None</button>
+              </div>
+            </div>
+            {vulnCheckOptions.length === 0 ? (
+              <p className="text-xs text-slate-500">No vuln checks available.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {vulnCheckOptions.map(c => (
+                  <label key={c.id}
+                    className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slate-800/50 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="checkbox mt-0.5"
+                      checked={isVulnEnabled(c.id)}
+                      onChange={() => toggleVulnCheck(c.id)}
+                      disabled={scanning}
+                    />
+                    <span className="text-sm text-slate-300 leading-snug">{c.label}</span>
+                  </label>
+                ))}
               </div>
             )}
           </div>
 
-          <div className="flex gap-3 mt-6">
+          <div className="flex flex-wrap gap-3 mt-6">
             {!scanning ? (
-              <button
-                onClick={startScan}
-                className="flex items-center gap-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 px-6 py-2 rounded-lg font-semibold transition-all"
-              >
-                <PlayIcon />
-                Start Scan
+              <button onClick={startScan} className="btn-success">
+                <PlayIcon /> Start Scan
               </button>
             ) : (
-              <button
-                onClick={stopScan}
-                className="flex items-center gap-2 bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 px-6 py-2 rounded-lg font-semibold transition-all"
-              >
-                <StopIcon />
-                Stop Scan
+              <button onClick={stopScan} className="btn-danger">
+                <StopIcon /> Stop Scan
               </button>
             )}
-            <button
-              onClick={() => exportResults('json')}
-              className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-6 py-2 rounded-lg font-semibold transition-all ml-auto"
-              disabled={results.length === 0}
-            >
-              <DownloadIcon />
-              Export JSON
+            <button onClick={() => exportResults('json')} className="btn-ghost ml-auto" disabled={results.length === 0}>
+              <DownloadIcon /> Export JSON
             </button>
-            <button
-              onClick={() => exportResults('csv')}
-              className="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 px-6 py-2 rounded-lg font-semibold transition-all"
-              disabled={results.length === 0}
-            >
-              <DownloadIcon />
-              Export CSV
+            <button onClick={() => exportResults('csv')} className="btn-ghost" disabled={results.length === 0}>
+              <DownloadIcon /> Export CSV
             </button>
           </div>
         </div>
 
-        <div className="bg-slate-800/50 backdrop-blur-sm rounded-lg p-6 border border-slate-700">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xl font-semibold">Discovered Websites ({filteredResults.length})</h2>
-            <div className="flex items-center gap-2">
-              <SearchIcon />
-              <input
-                type="text"
-                value={filterText}
-                onChange={(e) => setFilterText(e.target.value)}
-                placeholder="Filter results..."
-                className="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-white focus:outline-none focus:border-purple-500"
-              />
-            </div>
+        <div className="card card-pad">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h2 className="text-lg font-semibold text-white">Discovered Websites <span className="text-slate-500 font-normal">({filteredResults.length})</span></h2>
+            <input
+              type="text"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Filter results…"
+              className="input max-w-xs"
+            />
           </div>
 
           <div className="flex flex-wrap gap-2 mb-4">
-            <button
-              onClick={() => toggleFilter('all')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                activeFilters.all
-                  ? 'bg-purple-500 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              All ({categoryCounts.all})
-            </button>
-            <button
-              onClick={() => toggleFilter('openDirectory')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
-                activeFilters.openDirectory
-                  ? 'bg-yellow-500 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              <FolderIcon />
-              Open Directories ({categoryCounts.openDirectory})
-            </button>
-            <button
-              onClick={() => toggleFilter('login')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
-                activeFilters.login
-                  ? 'bg-red-500 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              <LockIcon />
-              Login Pages ({categoryCounts.login})
-            </button>
-            <button
-              onClick={() => toggleFilter('sensitiveFiles')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
-                activeFilters.sensitiveFiles
-                  ? 'bg-orange-500 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              <AlertIcon />
-              Sensitive Files ({categoryCounts.sensitiveFiles})
-            </button>
-            <button
-              onClick={() => toggleFilter('vulnerabilities')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
-                activeFilters.vulnerabilities
-                  ? 'bg-purple-600 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              <AlertIcon />
-              Vulnerabilities ({categoryCounts.vulnerabilities})
-            </button>
-            <button
-              onClick={() => toggleFilter('defaultCreds')}
-              className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all flex items-center gap-2 ${
-                activeFilters.defaultCreds
-                  ? 'bg-green-600 text-white'
-                  : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-              }`}
-            >
-              <KeyIcon />
-              Default Creds ({categoryCounts.defaultCreds})
-            </button>
+            {[
+              { id: 'all', label: `All (${categoryCounts.all})` },
+              { id: 'openDirectory', label: `Open Directories (${categoryCounts.openDirectory})` },
+              { id: 'login', label: `Login Pages (${categoryCounts.login})` },
+              { id: 'sensitiveFiles', label: `Sensitive Files (${categoryCounts.sensitiveFiles})` },
+              { id: 'vulnerabilities', label: `Vulnerabilities (${categoryCounts.vulnerabilities})` },
+            ].map(f => (
+              <button
+                key={f.id}
+                onClick={() => toggleFilter(f.id)}
+                className={activeFilters[f.id] ? 'chip-on' : 'chip-off'}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
 
           <div className="space-y-3 max-h-[600px] overflow-y-auto">
@@ -1271,15 +1240,16 @@ const DeepWebScanner = () => {
           </div>
         </div>
       </div>
-    </div>
   );
 
+  const activeNav = NAV_ITEMS.find(i => i.id === currentView);
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 text-white flex">
+    <div className="min-h-screen flex">
       {/* Mobile hamburger */}
       <button
         onClick={() => setSidebarOpen(!sidebarOpen)}
-        className="lg:hidden fixed top-4 left-4 z-50 bg-slate-800 p-2 rounded-lg border border-slate-600"
+        className="lg:hidden fixed top-3 left-3 z-50 bg-slate-800/90 p-2 rounded-lg border border-slate-700"
       >
         <span className="text-xl">{sidebarOpen ? '✕' : '☰'}</span>
       </button>
@@ -1287,7 +1257,7 @@ const DeepWebScanner = () => {
       {/* Overlay for mobile */}
       {sidebarOpen && (
         <div
-          className="lg:hidden fixed inset-0 bg-black/50 z-30"
+          className="lg:hidden fixed inset-0 bg-black/60 z-30 backdrop-blur-sm"
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -1295,39 +1265,58 @@ const DeepWebScanner = () => {
       {/* Sidebar */}
       <aside className={`
         fixed lg:sticky top-0 left-0 h-screen z-40
-        w-56 bg-slate-950/90 backdrop-blur-sm border-r border-slate-700
+        w-60 bg-slate-950/80 backdrop-blur-xl border-r border-slate-800
         flex flex-col
         transition-transform duration-200 ease-in-out
         ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}>
-        <div className="p-4 border-b border-slate-700">
-          <h1 className="text-lg font-bold bg-gradient-to-r from-purple-400 to-pink-400 bg-clip-text text-transparent">
-            Deep Web Scanner
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">Security Research Tool</p>
+        <div className="px-5 py-5 flex items-center gap-3">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 flex items-center justify-center text-white font-bold shadow-lg shadow-indigo-900/40">DS</div>
+          <div>
+            <h1 className="text-sm font-bold text-white leading-tight">Deep Web Scanner</h1>
+            <p className="text-[11px] text-slate-500">Security Research</p>
+          </div>
         </div>
-        <nav className="flex-1 py-2 overflow-y-auto">
+        <div className="divider mx-3" />
+        <nav className="flex-1 py-3 overflow-y-auto">
           {NAV_ITEMS.map((item) => (
-            <button
+            <div
               key={item.id}
               onClick={() => { setCurrentView(item.id); setSidebarOpen(false); }}
-              className={`w-full text-left px-4 py-3 flex items-center gap-3 transition text-sm ${
-                currentView === item.id
-                  ? 'bg-purple-600/30 text-white border-r-2 border-purple-400'
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-              }`}
+              className={`nav-item ${currentView === item.id ? 'nav-item-active' : ''}`}
             >
-              <span>{item.icon}</span>
+              <span className="text-base w-5 text-center">{item.icon}</span>
               <span>{item.label}</span>
-            </button>
+            </div>
           ))}
         </nav>
+        <div className="divider mx-3" />
+        <div className="px-5 py-3 flex items-center gap-2 text-xs">
+          <span className={`h-2 w-2 rounded-full ${scanning ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
+          <span className="text-slate-400">{scanning ? 'Scan running' : 'Idle'}</span>
+        </div>
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 min-h-screen overflow-auto">
-        {renderContent()}
-      </main>
+      <div className="flex-1 min-h-screen flex flex-col">
+        <header className="sticky top-0 z-20 h-14 flex items-center justify-between px-6 lg:px-8 border-b border-slate-800 bg-slate-950/70 backdrop-blur-xl">
+          <div className="flex items-center gap-2 pl-10 lg:pl-0">
+            <span className="text-base">{activeNav?.icon}</span>
+            <span className="text-sm font-semibold text-white">{activeNav?.label || 'Scanner'}</span>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <span className="hidden sm:inline">IPs</span>
+            <span className="badge-info mono">{stats.totalScanned.toLocaleString()}</span>
+            <span className="hidden sm:inline">Found</span>
+            <span className="badge-success mono">{stats.webserversFound}</span>
+          </div>
+        </header>
+        <main className="flex-1 overflow-auto">
+          <Suspense fallback={<div className="text-slate-400 p-8">Loading…</div>}>
+            {renderContent()}
+          </Suspense>
+        </main>
+      </div>
     </div>
   );
 };

@@ -17,18 +17,19 @@
 ## Features
 
 ### Web Scanner
-- **Multi-Format Input** - IP ranges, CIDR notation, single IPs
+- **Three Target Modes** - input file, IP range / CIDR, or a list of single IPs (selectable in the UI)
 - **Randomized Scanning** - Avoids predictable patterns
 - **Multi-Port Support** - 40+ common web service ports
 - **Real-time Progress** - Live IP range and scan statistics via WebSocket
 - **Directory Listings** - Automatically detects and crawls open directories
 - **Sensitive Files** - Config files, backups, credentials, keys
-- **Malicious Files** - Shells, backdoors, exploits detection
-- **Default Credentials** - Tests 50+ common login combinations
+- **Inline + JS Secret Scanning** - Scans every page's HTML and same-origin `.js` bundles for secrets (not just directory listings)
+- **Tech Fingerprinting** - Wappalyzer-style stack detection from headers and body
+- **Sensitive-Path Probes** - `.env`, `/actuator/env`, `/.git/config`, `wp-config.php.bak`, and more
 - **Version-based CVE Detection** - Checks server headers against known CVE database
-- **Active CVE Probes** - Sends targeted HTTP requests to confirm 2024/2025 vulnerabilities
+- **Selectable Active CVE Probes** - Per-check "Check for Vulnerabilities" toggles; targeted, non-destructive requests confirm exploitability
 - **WordPress Deep-Scan** - User enumeration, debug logs, config backups, xmlrpc.php
-- **Exposed .env Detection** - Actively probes 14 common .env file paths
+- **Exposed .env Detection** - Actively probes common .env file paths
 
 ### Vulnerability Detection
 
@@ -51,13 +52,29 @@ Detects known CVEs in Apache, Nginx, IIS, Lighttpd, Tomcat, Jetty, HAProxy, PHP,
 | CVE-2024-43044 | Jenkins | Agent-to-controller file read |
 | CVE-2024-4040 | CrushFTP | VFS escape / unauthenticated file read |
 | CVE-2024-21683 | Confluence | RCE via macro execution |
+| CVE-2021-41773 | Apache HTTP 2.4.49/50 | Path traversal → LFI/RCE |
+| CVE-2017-9841 | PHPUnit | `eval-stdin.php` unauthenticated RCE |
+| CVE-2018-20062 | ThinkPHP | `invokefunction` RCE |
+| CVE-2017-5638 | Apache Struts2 | Jakarta `Content-Type` OGNL RCE |
+| CVE-2017-10271 | Oracle WebLogic | `wls-wsat` XMLDecoder RCE |
+| — | Spring Boot Actuator | `heapdump` / `env` exposure (RCE / secret leak) |
+| CVE-2021-3129 | Laravel Ignition | Debug-mode file-write RCE |
+| CVE-2019-19781 | Citrix ADC / Gateway | Directory traversal → RCE |
+| CVE-2020-5902 | F5 BIG-IP TMUI | Unauthenticated RCE (file-read proof) |
+| CVE-2023-38646 | Metabase | Pre-auth RCE via leaked `setup-token` |
+| CVE-2021-22205 | GitLab CE/EE | ExifTool unauthenticated RCE |
+| CVE-2021-43798 | Grafana | Plugin path-traversal LFI |
+
+These checks are individually toggleable from the scan configuration ("Check for Vulnerabilities") and exposed via `GET /api/vuln-checks`. All probes are detection-only — read-only file reads (e.g. `/etc/passwd`), benign echoed markers, or arithmetic/header-reflection proofs; no OS commands are executed and nothing is written or modified.
 
 ### Secrets & API Key Detection
 - **30+ API Key Patterns** - All patterns require vendor-specific prefixes to eliminate false positives
 - **Password Hash Detection** - bcrypt, SHA-512/256 crypt, Argon2, scrypt, phpass, Django PBKDF2, MySQL, MSSQL, NTLM
 - **Low False-Positive Design** - Generic hex/base64 patterns removed; context-only patterns (JWT, Bearer) only trigger in secrets files
 - **Path Filtering** - Skips `/sample/`, `/demo/`, `/test/`, `/docs/`, `license.txt`, `readme.*`, `changelog.*` etc.
-- **Auto-Ingestion** - Found API keys are automatically saved and tested against vendor APIs
+- **Generic Credential Extraction** - Captures sensitive `KEY=VALUE` pairs (`DB_PASSWORD`, `APP_KEY`, `DATABASE_URL`, …) from `.env`/config files even without a vendor prefix
+- **Full-Value Preservation** - Long keys are no longer truncated, so they can be stored and validated
+- **Auto-Ingestion** - Found API keys are automatically saved and tested against vendor APIs (including from the Credentials-page URL scanner)
 - **Invalid Key Cleanup** - Invalid keys are automatically deleted
 
 **Detected API Key Types:**
@@ -88,6 +105,10 @@ Detects known CVEs in Apache, Nginx, IIS, Lighttpd, Tomcat, Jetty, HAProxy, PHP,
 | Groq | `/openai/v1/models` | Available models |
 | Cloudflare | `/client/v4/user/tokens/verify` | Token status |
 | ngrok | `/endpoints` | Active endpoints |
+| Slack | `/api/auth.test` | Team, user, team ID |
+| DigitalOcean | `/v2/account` | Email, status, droplet limit |
+| npm | `/-/whoami` | Username |
+| Google API | Geocoding API | Key validity |
 
 ### SMB Scanner
 - **Share Discovery** - Find accessible SMB shares
@@ -110,10 +131,18 @@ Detects known CVEs in Apache, Nginx, IIS, Lighttpd, Tomcat, Jetty, HAProxy, PHP,
 - **Copy Button** - One-click copy for all keys
 - **Filtering** - Filter by type or validity status
 
+### Password Hash Manager
+- **Auto-Ingestion** - Hashes found during scans are stored automatically
+- **Hash Identification** - Name-that-hash style `/api/hashes/identify` returns candidate types with hashcat `-m` mode and John format
+- **Backend-Sourced Modes** - hashcat mode + John format come from a single backend source of truth (`HASH_METADATA`)
+- **Cracking** - One-click crack via **hashcat** (CPU/POCL) with **John the Ripper** fallback; background jobs with live status; bundled wordlist (override with `CRACK_WORDLIST`)
+- **Export** - hashcat / John format export
+- **Filtering** - By type and cracked/uncracked status
+
 ### Database Query
 - **Server-Side Search** - Full-text search across URLs, titles, and server info
 - **Category Filtering** - Filter by finding type
-- **Boolean Filters** - Filter by vulnerability, login form, default creds, secrets
+- **Boolean Filters** - Filter by vulnerability, login form, secrets
 - **URL Export** - Export matching URLs to text file
 - **IP Export** - Export unique IPs to text file
 - **Pagination** - Configurable results per page
@@ -163,7 +192,7 @@ echo "API Docs: http://localhost:8000/docs"
 ## Requirements
 
 - **Docker** and **Docker Compose** (recommended)
-- OR **Python 3.11+**, **Node.js 18+**, and **PostgreSQL 16+** (manual install)
+- OR **Python 3.11+**, **Node.js 20+**, and **PostgreSQL 16+** (manual install)
 - At least **2GB RAM**
 - **Storage** for database and results
 
@@ -226,10 +255,11 @@ DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_WEBHOOK_ID/YOUR_TOKEN
 ### Scanner Features
 
 1. **Start/Stop Scan** - Control scanning with real-time progress
-2. **Credential Testing** - Optional default credential testing (requires confirmation)
-3. **Live Statistics** - IPs scanned, sites found, open directories, sensitive files
-4. **Result Filtering** - Filter by: All, Open Directories, Login Pages, Sensitive Files, Vulnerabilities, Active Probe Findings, Default Creds
-5. **Export** - JSON and CSV export options
+2. **Target Modes** - Scan from an input file, an IP range / CIDR, or a list of single IPs
+3. **Vuln Check Selection** - Tick which active CVE probes (WordPress, Struts2, Citrix, …) run
+4. **Live Statistics** - IPs scanned, sites found, open directories, sensitive files
+5. **Result Filtering** - Filter by: All, Open Directories, Login Pages, Sensitive Files, Vulnerabilities
+6. **Export** - JSON and CSV export options
 
 ### API Key Manager Features
 
@@ -315,6 +345,32 @@ curl -X POST http://localhost:8000/api/telegram/tokens/1/fetch
 curl -X POST http://localhost:8000/api/telegram/messages/1/download
 ```
 
+### Vuln Checks & Hashes
+```bash
+# List selectable active vuln checks
+curl http://localhost:8000/api/vuln-checks
+
+# Start a scan of single IPs with a subset of vuln checks
+curl -X POST http://localhost:8000/api/scan/start \
+  -H "Content-Type: application/json" \
+  -d '{"single_ips": "1.2.3.4, 5.6.7.8", "vuln_checks": ["wordpress", "struts2"]}'
+
+# Identify a hash (type + hashcat mode + John format)
+curl -X POST http://localhost:8000/api/hashes/identify \
+  -H "Content-Type: application/json" -d '{"hash": "$2y$10$..."}'
+
+# Start a background crack job, then poll status
+curl -X POST http://localhost:8000/api/hashes/1/crack-start -H "Content-Type: application/json" -d '{}'
+curl http://localhost:8000/api/hashes/1/crack-status
+```
+
+### Credentials
+```bash
+# Fetch a URL and scan it for secrets (ingests + validates found API keys)
+curl -X POST http://localhost:8000/api/credentials/scan-url \
+  -H "Content-Type: application/json" -d '{"url": "http://target/.env"}'
+```
+
 ---
 
 ## Project Structure
@@ -322,25 +378,35 @@ curl -X POST http://localhost:8000/api/telegram/messages/1/download
 ```
 deepweb-scanner/
 ├── backend/
-│   ├── scanner.py           # Core scanner: IP/port scanning, secrets, CVE version checks, directory crawler
-│   ├── cve_prober.py        # Active CVE probes: targeted HTTP requests to confirm 2024/2025 vulnerabilities
+│   ├── scanner.py           # Core scanner: IP/port scanning, secrets, CVE version checks, directory crawler, fingerprinting
+│   ├── cve_prober.py        # Active CVE probes: targeted, non-destructive RCE/LFI detection
 │   ├── api.py               # FastAPI REST API
 │   ├── database.py          # PostgreSQL persistence with connection pooling
 │   ├── api_key_tester.py    # API key validation against vendor endpoints
+│   ├── hash_identifier.py   # Hash identification (type + hashcat mode + John format)
+│   ├── cracker.py           # Background hash cracking (hashcat / John) with status tracking
 │   ├── telegram_manager.py  # Telegram bot management + media download
 │   ├── smb_scanner.py       # SMB share scanning
 │   ├── migrate_to_postgres.py # Database migration script
+│   ├── wordlists/           # Bundled cracking wordlist(s)
 │   ├── Dockerfile
 │   └── requirements.txt
-├── frontend/
+├── frontend/                # Vite + React + Tailwind (PostCSS)
+│   ├── index.html           # Vite entry (project root)
 │   ├── src/
-│   │   ├── App.jsx          # Main React app + Scanner
+│   │   ├── main.jsx         # React entry
+│   │   ├── index.css        # Tailwind + refined-dark design system
+│   │   ├── App.jsx          # App shell + Scanner + Vulns + Credentials views
 │   │   ├── APIKeyManager.jsx # API key management UI
 │   │   ├── TelegramManager.jsx # Telegram messages + media download
 │   │   ├── DatabaseQuery.jsx # Database search + URL/IP export
 │   │   ├── SMBScanner.jsx
-│   │   ├── PasswordHashManager.jsx # Password hash management
+│   │   ├── PasswordHashManager.jsx # Hash management, identify + crack
 │   │   └── LogViewer.jsx    # System logs dashboard
+│   ├── vite.config.js
+│   ├── tailwind.config.js
+│   ├── postcss.config.js
+│   ├── nginx.conf
 │   ├── Dockerfile
 │   └── package.json
 ├── input/
@@ -383,12 +449,15 @@ python migrate_to_postgres.py  # Initialize database schema
 python api.py
 ```
 
-**Frontend:**
+**Frontend (Vite):**
 ```bash
 cd frontend
 npm install
-npm start
+npm run dev      # dev server on :3000 (proxies /api and /ws to the backend)
+npm run build    # production build → frontend/build (served by nginx in Docker)
 ```
+
+> **Note:** Optional cracking uses `hashcat` + `john` and the POCL OpenCL CPU backend. The Docker image installs these automatically; for a manual install add `hashcat`, `john`, and `pocl-opencl-icd`.
 
 ### Logs
 
