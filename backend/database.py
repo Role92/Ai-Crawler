@@ -736,6 +736,26 @@ class DatabaseManager:
             print(f"[DB ERROR] Failed to get telegram messages: {e}")
             return []
 
+    def get_telegram_feed(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Unified recent-message feed across all bots, with bot identity."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute('''
+                    SELECT m.id, m.token_id, m.message_text, m.message_date,
+                           m.from_username, m.from_first_name, m.chat_title, m.chat_type,
+                           m.has_media, m.media_info, m.media_path, m.fetched_at,
+                           t.bot_username, t.bot_name
+                    FROM telegram_messages m
+                    JOIN telegram_tokens t ON t.id = m.token_id
+                    ORDER BY m.fetched_at DESC, m.message_date DESC
+                    LIMIT %s
+                ''', (limit,))
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            print(f"[DB ERROR] Failed to get telegram feed: {e}")
+            return []
+
     # ========================================================================
     # API Keys Management
     # ========================================================================

@@ -15,7 +15,8 @@ const SMBScanner = () => {
     total_checked: 0,
     smb_open: 0,
     readable_shares: 0,
-    current_ip: null
+    current_ip: null,
+    total_ips: 0
   });
   const [config, setConfig] = useState({
     threads: 20,
@@ -102,7 +103,8 @@ const SMBScanner = () => {
           total_checked: 0,
           smb_open: 0,
           readable_shares: 0,
-          current_ip: null
+          current_ip: null,
+          total_ips: 0
         });
       }
     } catch (error) {
@@ -172,6 +174,24 @@ const SMBScanner = () => {
                 <div className="font-mono font-bold text-indigo-300">{stats.current_ip}</div>
               </div>
             </div>
+
+            {stats.total_ips > 0 && (() => {
+              const pct = Math.min(100, Math.round((stats.total_checked / stats.total_ips) * 100));
+              return (
+                <div className="mt-4">
+                  <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <span>{stats.total_checked.toLocaleString()} / {stats.total_ips.toLocaleString()} IPs</span>
+                    <span className="font-mono">{pct}%</span>
+                  </div>
+                  <div className="w-full bg-slate-700/60 rounded-full h-2.5 overflow-hidden">
+                    <div
+                      className="bg-gradient-to-r from-indigo-500 to-cyan-400 h-2.5 rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    ></div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 

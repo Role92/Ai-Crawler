@@ -19,7 +19,10 @@ class SMBScanner:
             'total_checked': 0,
             'smb_open': 0,
             'readable_shares': 0,
-            'current_ip': None
+            'current_ip': None,
+            # Total IPs queued for this scan, so the UI can render a progress bar
+            # (total_checked / total_ips). Set when the scan list is finalized.
+            'total_ips': 0,
         }
         self.results = []
 
@@ -279,6 +282,11 @@ class SMBScanner:
         # Randomize order
         ips_shuffled = ips.copy()
         random.shuffle(ips_shuffled)
+
+        # Publish the total up front so the UI progress bar has a denominator.
+        self.stats['total_ips'] = len(ips_shuffled)
+        if self.callback:
+            self.callback({'type': 'smb_stats', 'data': self.stats})
 
         print(f"[SMB] Starting scan of {len(ips_shuffled)} IPs (randomized order)")
 

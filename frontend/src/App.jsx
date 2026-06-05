@@ -3,6 +3,8 @@ import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'rea
 // Manager tabs are code-split: only the active view's chunk is fetched, keeping
 // the initial scanner load small.
 const TelegramManager = lazy(() => import('./TelegramManager'));
+const TelegramMonitor = lazy(() => import('./TelegramMonitor'));
+const NucleiScanner = lazy(() => import('./NucleiScanner'));
 const DatabaseQuery = lazy(() => import('./DatabaseQuery'));
 const SMBScanner = lazy(() => import('./SMBScanner'));
 const APIKeyManager = lazy(() => import('./APIKeyManager'));
@@ -27,12 +29,11 @@ const FileIcon = () => <span>📄</span>;
 const NAV_ITEMS = [
   { id: 'scanner', label: 'Scanner', icon: '🌐' },
   { id: 'vulns', label: 'Vulns', icon: '🎯' },
-  { id: 'credentials', label: 'Credentials', icon: '🔐' },
+  { id: 'loot', label: 'Loot', icon: '💎' },
+  { id: 'nuclei', label: 'Nuclei', icon: '☢️' },
   { id: 'smb', label: 'SMB', icon: '🗂️' },
   { id: 'telegram', label: 'Telegram', icon: '📱' },
   { id: 'database', label: 'Database', icon: '💾' },
-  { id: 'apikeys', label: 'API Keys', icon: '🔑' },
-  { id: 'hashes', label: 'Hashes', icon: '#️⃣' },
   { id: 'logs', label: 'Logs', icon: '📋' },
 ];
 
@@ -73,6 +74,15 @@ const CredentialsView = () => {
     }
   };
 
+  const exportList = (kind) => {
+    const a = document.createElement('a');
+    a.href = `/api/credentials/export?kind=${kind}`;
+    a.download = `${kind}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
   if (loading) return (
     <div className="flex items-center justify-center h-64 text-slate-400">Loading…</div>
   );
@@ -83,9 +93,19 @@ const CredentialsView = () => {
   return (
     <div className="page">
       <div className="w-full">
-        <div className="mb-6">
-          <h1 className="page-title">Credentials &amp; Config Files</h1>
-          <p className="page-subtitle">Credentials and full content of config files intercepted during scans</p>
+        <div className="mb-6 flex items-start justify-between flex-wrap gap-3">
+          <div>
+            <h1 className="page-title">Credentials &amp; Config Files</h1>
+            <p className="page-subtitle">Credentials and full content of config files intercepted during scans</p>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={() => exportList('usernames')} className="btn-outline btn-sm" title="Download all found usernames, one per line">
+              <UploadIcon /> Export Userlist
+            </button>
+            <button onClick={() => exportList('passwords')} className="btn-outline btn-sm" title="Download all found passwords, one per line">
+              <UploadIcon /> Export Passwordlist
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
@@ -290,6 +310,7 @@ const CredentialsView = () => {
 
 const DeepWebScanner = () => {
   const [currentView, setCurrentView] = useState('scanner');
+  const [lootTab, setLootTab] = useState('credentials');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [results, setResults] = useState([]);
@@ -301,6 +322,9 @@ const DeepWebScanner = () => {
     currentIpRange: null,
     currentIp: null
   });
+  // Scanner health: { stalled, secondsSinceActivity, note }. Lets the UI flag a
+  // hung scanner immediately so it can be restarted, instead of silently freezing.
+  const [scanHealth, setScanHealth] = useState({ stalled: false, secondsSinceActivity: null, note: null });
   const DEFAULT_CONFIG = {
     targetMode: 'file',            // 'file' | 'range' | 'single'
     ipRange: '',
@@ -339,6 +363,8 @@ const DeepWebScanner = () => {
   };
   const [filterText, setFilterText] = useState('');
   const [selectedResult, setSelectedResult] = useState(null);
+  const [lightbox, setLightbox] = useState(null);   // base64 screenshot for fullscreen view
+  const [vulnPanelOpen, setVulnPanelOpen] = useState(false);  // collapsed by default
   const [activeFilters, setActiveFilters] = useState({
     all: true,
     openDirectory: false,
@@ -367,6 +393,20 @@ const DeepWebScanner = () => {
     });
   };
 
+  const applyHealth = (health, running) => {
+    if (!running) {
+      setScanHealth({ stalled: false, secondsSinceActivity: null, note: null });
+      return;
+    }
+    if (!health) return;
+    setScanHealth(prev => ({
+      stalled: !!health.stalled,
+      secondsSinceActivity: health.seconds_since_activity ?? null,
+      // Keep any recent watchdog note pushed over the websocket.
+      note: prev.note,
+    }));
+  };
+
   useEffect(() => {
     // Fetch initial scan status and findings from database
     const fetchScanStatus = async () => {
@@ -376,6 +416,7 @@ const DeepWebScanner = () => {
           const data = await response.json();
           setScanning(data.running);
           applyStats(data.stats);
+          applyHealth(data.health, data.running);
         }
       } catch (error) {
         console.error('Failed to fetch scan status:', error);
@@ -427,6 +468,13 @@ const DeepWebScanner = () => {
             ...data.data,
             id: Date.now() + Math.random()
           }, ...prev]);
+        } else if (data.type === 'scanner_health') {
+          // Watchdog detected a stall and is restarting the scanner.
+          setScanHealth(prev => ({
+            ...prev,
+            stalled: true,
+            note: data.data?.reason || 'Scanner stalled — watchdog restarting',
+          }));
         }
       };
 
@@ -450,6 +498,7 @@ const DeepWebScanner = () => {
           const data = await response.json();
           setScanning(data.running);
           applyStats(data.stats);
+          applyHealth(data.health, data.running);
         }
       } catch (error) {
         // Silently ignore polling errors
@@ -764,22 +813,48 @@ const DeepWebScanner = () => {
   };
 
   // Render view based on navigation - without unmounting components
+  const LOOT_TABS = [
+    { id: 'credentials', label: '🔐 Credentials', el: () => <CredentialsView /> },
+    { id: 'apikeys', label: '🔑 API Keys', el: () => <APIKeyManager /> },
+    { id: 'hashes', label: '#️⃣ Hashes', el: () => <PasswordHashManager /> },
+    { id: 'telegram', label: '📱 Telegram Tokens', el: () => <TelegramManager /> },
+  ];
+
+  const renderLootView = () => {
+    const active = LOOT_TABS.find(t => t.id === lootTab) || LOOT_TABS[0];
+    return (
+      <div>
+        <div className="px-6 lg:px-8 pt-6 max-w-7xl mx-auto w-full">
+          <h1 className="page-title">Loot</h1>
+          <p className="page-subtitle mb-3">All harvested secrets in one place — credentials, API keys, password hashes, and Telegram bot tokens.</p>
+          <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-3">
+            {LOOT_TABS.map(t => (
+              <button key={t.id} onClick={() => setLootTab(t.id)}
+                className={lootTab === t.id ? 'chip-on' : 'chip-off'}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {active.el()}
+      </div>
+    );
+  };
+
   const renderContent = () => {
     switch (currentView) {
       case 'vulns':
         return renderVulnsView();
-      case 'credentials':
-        return <CredentialsView />;
+      case 'loot':
+        return renderLootView();
+      case 'nuclei':
+        return <NucleiScanner />;
       case 'telegram':
-        return <TelegramManager />;
+        return <TelegramMonitor />;
       case 'database':
         return <DatabaseQuery />;
       case 'smb':
         return <SMBScanner />;
-      case 'apikeys':
-        return <APIKeyManager />;
-      case 'hashes':
-        return <PasswordHashManager />;
       case 'logs':
         return <LogViewer />;
       default:
@@ -811,6 +886,19 @@ const DeepWebScanner = () => {
                 )}
               </div>
             </div>
+            {scanHealth.stalled && (
+              <div className="mt-3 rounded-md bg-amber-500/10 ring-1 ring-amber-500/40 px-3 py-2">
+                <div className="text-amber-300 text-sm font-semibold">
+                  ⚠ Scanner stalled — no progress
+                  {scanHealth.secondsSinceActivity != null
+                    ? ` for ${Math.round(scanHealth.secondsSinceActivity)}s`
+                    : ''}
+                </div>
+                <div className="text-xs text-amber-200/80 mt-1">
+                  {scanHealth.note || 'The watchdog will auto-restart it, or you can Stop and start a new scan.'}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -927,40 +1015,51 @@ const DeepWebScanner = () => {
             </div>
           </div>
 
-          {/* Vulnerability checks */}
-          <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/40 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
+          {/* Vulnerability checks (collapsible) */}
+          <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/40">
+            <div className="flex items-center justify-between p-3">
+              <button
+                type="button"
+                onClick={() => setVulnPanelOpen(o => !o)}
+                className="flex items-center gap-2 text-left"
+              >
+                <span className={`text-slate-400 transition-transform ${vulnPanelOpen ? 'rotate-90' : ''}`}>▶</span>
                 <AlertIcon />
                 <span className="text-sm font-semibold text-slate-200">Check for Vulnerabilities</span>
                 <span className="text-xs text-slate-500">
                   ({enabledVulnIds.length}/{vulnCheckOptions.length} enabled)
                 </span>
-              </div>
-              <div className="flex gap-2">
-                <button onClick={() => setAllVulnChecks(true)} disabled={scanning}
-                  className="btn-ghost btn-sm">Select all</button>
-                <button onClick={() => setAllVulnChecks(false)} disabled={scanning}
-                  className="btn-ghost btn-sm">None</button>
-              </div>
+              </button>
+              {vulnPanelOpen && (
+                <div className="flex gap-2">
+                  <button onClick={() => setAllVulnChecks(true)} disabled={scanning}
+                    className="btn-ghost btn-sm">Select all</button>
+                  <button onClick={() => setAllVulnChecks(false)} disabled={scanning}
+                    className="btn-ghost btn-sm">None</button>
+                </div>
+              )}
             </div>
-            {vulnCheckOptions.length === 0 ? (
-              <p className="text-xs text-slate-500">No vuln checks available.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {vulnCheckOptions.map(c => (
-                  <label key={c.id}
-                    className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slate-800/50 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="checkbox mt-0.5"
-                      checked={isVulnEnabled(c.id)}
-                      onChange={() => toggleVulnCheck(c.id)}
-                      disabled={scanning}
-                    />
-                    <span className="text-sm text-slate-300 leading-snug">{c.label}</span>
-                  </label>
-                ))}
+            {vulnPanelOpen && (
+              <div className="px-4 pb-4">
+                {vulnCheckOptions.length === 0 ? (
+                  <p className="text-xs text-slate-500">No vuln checks available.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {vulnCheckOptions.map(c => (
+                      <label key={c.id}
+                        className="flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-slate-800/50 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="checkbox mt-0.5"
+                          checked={isVulnEnabled(c.id)}
+                          onChange={() => toggleVulnCheck(c.id)}
+                          disabled={scanning}
+                        />
+                        <span className="text-sm text-slate-300 leading-snug">{c.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1116,10 +1215,14 @@ const DeepWebScanner = () => {
                       )}
                     </div>
                     {result.screenshot && (
-                      <div className="ml-4">
-                        <div className="w-32 h-20 bg-slate-800 rounded border border-slate-700 flex items-center justify-center">
-                          <CameraIcon />
-                        </div>
+                      <div className="ml-4 shrink-0">
+                        <img
+                          src={`data:image/png;base64,${result.screenshot}`}
+                          alt="screenshot"
+                          loading="lazy"
+                          onClick={(e) => { e.stopPropagation(); setLightbox(result.screenshot); }}
+                          className="w-32 h-20 object-cover object-top rounded border border-slate-700 cursor-zoom-in hover:border-indigo-500 transition"
+                        />
                         <div className="text-xs text-slate-500 text-center mt-1">Screenshot</div>
                       </div>
                     )}
@@ -1317,6 +1420,25 @@ const DeepWebScanner = () => {
           </Suspense>
         </main>
       </div>
+
+      {/* Screenshot lightbox */}
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out"
+          onClick={() => setLightbox(null)}
+        >
+          <img
+            src={`data:image/png;base64,${lightbox}`}
+            alt="screenshot"
+            className="max-h-[92vh] max-w-[92vw] rounded-lg border border-slate-600 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            onClick={() => setLightbox(null)}
+            className="absolute top-4 right-5 text-slate-300 hover:text-white text-3xl leading-none"
+          >×</button>
+        </div>
+      )}
     </div>
   );
 };

@@ -14,6 +14,7 @@ from pathlib import Path
 import base64
 import os
 import random
+import threading
 from database import db
 from api_key_tester import api_key_tester
 from telegram_manager import telegram_manager
@@ -1593,44 +1594,67 @@ class DirectoryCrawler:
         
         return local_findings
 
-def take_screenshot(url: str):
-    """Take a screenshot of a URL. Returns (base64_string, filepath) or (None, None)."""
-    try:
-        from playwright.sync_api import sync_playwright
+# Cap concurrent headless-Chromium launches. During a mass scan many directory
+# listings are found near-simultaneously and each screenshot launches its own
+# browser; without a bound they storm memory / file descriptors / shared memory
+# and fail intermittently. A small semaphore makes screenshots reliable.
+_SCREENSHOT_SEM = threading.Semaphore(int(os.getenv('SCREENSHOT_CONCURRENCY', '3')))
 
-        with sync_playwright() as p:
-            browser = p.chromium.launch(
-                headless=True,
-                args=['--no-sandbox', '--disable-dev-shm-usage', '--ignore-certificate-errors']
+
+def _do_screenshot(url: str):
+    """Single screenshot attempt. Returns (base64, filepath); raises on failure."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=['--no-sandbox', '--disable-dev-shm-usage', '--ignore-certificate-errors'],
+        )
+        try:
+            # viewport belongs on the context, NOT new_page() (which takes no
+            # viewport kwarg and would raise, breaking the screenshot).
+            context = browser.new_context(
+                ignore_https_errors=True,
+                viewport={'width': 1280, 'height': 720},
             )
-            context = browser.new_context(ignore_https_errors=True)
-            page = context.new_page(viewport={'width': 1280, 'height': 720})
-
+            page = context.new_page()
             try:
                 page.goto(url, timeout=30000, wait_until='domcontentloaded')
-                screenshot_bytes = page.screenshot(full_page=True)
-            except Exception as e:
-                print(f"[ERROR] Screenshot navigation failed for {url}: {e}")
-                browser.close()
-                return None, None
-
+            except Exception:
+                # Slow/streaming pages may not reach domcontentloaded cleanly.
+                page.goto(url, timeout=20000, wait_until='commit')
+            page.wait_for_timeout(1200)  # let above-the-fold content render
+            # full_page can hang on infinite-scroll pages; bound it and fall
+            # back to a viewport-only shot.
+            try:
+                screenshot_bytes = page.screenshot(full_page=True, timeout=15000)
+            except Exception:
+                screenshot_bytes = page.screenshot(full_page=False, timeout=10000)
+        finally:
             browser.close()
 
-            timestamp = int(time.time())
-            screenshots_dir = Path("/app/screenshots")
-            screenshots_dir.mkdir(exist_ok=True)
+    screenshots_dir = Path("/app/screenshots")
+    screenshots_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{int(time.time()*1000)}_{urlparse(url).netloc.replace(':', '_')}.png"
+    filepath = screenshots_dir / filename
+    with open(filepath, 'wb') as f:
+        f.write(screenshot_bytes)
+    print(f"[SCREENSHOT] Saved: {filepath}")
+    return base64.b64encode(screenshot_bytes).decode('utf-8'), str(filepath)
 
-            filename = f"{timestamp}_{urlparse(url).netloc.replace(':', '_')}.png"
-            filepath = screenshots_dir / filename
 
-            with open(filepath, 'wb') as f:
-                f.write(screenshot_bytes)
+def take_screenshot(url: str):
+    """Take a screenshot of a URL. Returns (base64_string, filepath) or (None, None).
 
-            print(f"[SCREENSHOT] Saved: {filepath}")
-            return base64.b64encode(screenshot_bytes).decode('utf-8'), str(filepath)
-    except Exception as e:
-        print(f"[ERROR] Screenshot failed for {url}: {e}")
-        return None, None
+    Bounded by a semaphore and retried once so screenshots survive the
+    concurrency of a mass scan instead of failing intermittently."""
+    with _SCREENSHOT_SEM:
+        for attempt in (1, 2):
+            try:
+                return _do_screenshot(url)
+            except Exception as e:
+                print(f"[SCREENSHOT] attempt {attempt} failed for {url}: {e}")
+    return None, None
 
 def send_discord_vuln_alert(url: str, server: str,
                             confirmed: List[Dict[str, Any]],
@@ -1903,7 +1927,9 @@ class DeepWebScanner:
             
             server = response.headers.get('Server', 'Unknown')
 
-            vulns = check_vulnerabilities(server)
+            # Version-banner CVE matching removed: too noisy / false-positive
+            # prone. Only active, confirmed probes drive vulnerability findings.
+            vulns = []
 
             # Active CVE probes (product fingerprinting + targeted requests)
             active_findings = run_active_probes(
@@ -2189,7 +2215,11 @@ class AsyncDeepWebScanner:
             'interesting_findings': 0,
             'git_exposures': 0,
             'current_ip_range': None,
-            'current_ip': None
+            'current_ip': None,
+            # Heartbeat: epoch seconds of the last completed unit of work. The API
+            # exposes the age of this so a stall is visible immediately instead of
+            # only after the watchdog's multi-minute timeout.
+            'last_activity': None,
         }
         self.ports = ports or [80, 443, 3000, 3128, 5000, 8080, 8081, 8443, 4434]
         self.callback = callback
@@ -2198,6 +2228,11 @@ class AsyncDeepWebScanner:
         self.vuln_checks = vuln_checks
         self.running = False
         self.semaphore = None
+        # Hard ceiling on how long a single target may occupy a concurrency slot.
+        # The individual aiohttp calls each have their own ~15s timeout, but the
+        # cumulative work (probes + path scan + git + dir crawl + screenshot) is
+        # otherwise unbounded; one slow target could pin a slot indefinitely.
+        self.target_timeout = 90
 
     async def check_port_async(self, ip: str, port: int) -> bool:
         """Async port check using asyncio"""
@@ -2252,7 +2287,9 @@ class AsyncDeepWebScanner:
                     pass
 
                 server = response.headers.get('Server', 'Unknown')
-                vulns = check_vulnerabilities(server)
+                # Version-banner CVE matching removed: too noisy / false-positive
+                # prone. Only active, confirmed probes drive vulnerability findings.
+                vulns = []
 
                 # Active CVE probes (run in thread pool to avoid blocking async loop)
                 loop = asyncio.get_event_loop()
@@ -2370,7 +2407,10 @@ class AsyncDeepWebScanner:
                 if is_dir_listing:
                     print(f"[DIRECTORY] Found at {url}, crawling...")
                     crawler = DirectoryCrawler(url)
-                    findings = crawler.crawl_directory(url)
+                    # DirectoryCrawler uses blocking `requests`; running it inline
+                    # would freeze the entire event loop (and every other in-flight
+                    # target) for the full recursive crawl. Offload to a thread.
+                    findings = await loop.run_in_executor(None, crawler.crawl_directory, url)
 
                     if findings:
                         result['findings'] = findings
@@ -2394,24 +2434,30 @@ class AsyncDeepWebScanner:
                         result['findings'] = []
                         result['findings_count'] = 0
 
-                    # Take screenshot in thread (Playwright is sync)
-                    screenshot_path = None
+                # Screenshot only for high-value results: an OPEN DIRECTORY that
+                # contains sensitive files/secrets, OR a CONFIRMED critical/high
+                # vuln. Never for plain pages or login pages.
+                confirmed_vuln = any(
+                    f.get('confirmed') and str(f.get('severity', '')).upper() in ('CRITICAL', 'HIGH')
+                    for f in active_findings
+                )
+                has_sensitive = result.get('findings_count', 0) > 0 or result.get('has_secrets')
+                worth_screenshot = (is_dir_listing and has_sensitive) or confirmed_vuln
+                screenshot_path = None
+                if worth_screenshot:
                     try:
                         loop = asyncio.get_event_loop()
                         screenshot_b64, screenshot_path = await loop.run_in_executor(None, take_screenshot, url)
                         if screenshot_b64:
                             result['screenshot'] = screenshot_b64
-                            print(f"[SCREENSHOT] Saved: {screenshot_path}")
-                        else:
-                            print(f"[SCREENSHOT] Failed for {url}")
                     except Exception as e:
                         print(f"[SCREENSHOT] Error for {url}: {e}")
 
-                    # Send Discord notification with screenshot
-                    if findings:
-                        send_discord_notification(findings, url, vulns,
-                                                  active_probe_findings=active_findings,
-                                                  screenshot_path=screenshot_path)
+                # Discord notification (with screenshot) for directory findings
+                if is_dir_listing and result.get('findings'):
+                    send_discord_notification(result['findings'], url, vulns,
+                                              active_probe_findings=active_findings,
+                                              screenshot_path=screenshot_path)
 
                 # Determine if interesting
                 has_vulns = len(vulns) > 0
@@ -2447,34 +2493,52 @@ class AsyncDeepWebScanner:
 
             self.stats['total_scanned'] += 1
             self.stats['current_ip'] = ip
+            self.stats['last_activity'] = time.time()
 
             # Report progress periodically
             if self.stats['total_scanned'] <= 100 or self.stats['total_scanned'] % 100 == 0:
                 if self.callback:
                     self.callback({'type': 'stats', 'data': self.stats})
 
-            # Check if port is open
-            if await self.check_port_async(ip, port):
-                result = await self.check_website_async(session, ip, port)
-                if result:
-                    self.results.append(result)
-                    self.stats['webservers_found'] += 1
+            try:
+                # Check if port is open
+                if await self.check_port_async(ip, port):
+                    # Bound the whole per-target pipeline so a single slow/hostile
+                    # target can never pin this concurrency slot forever (the most
+                    # common cause of the scanner appearing to "hang").
+                    result = await asyncio.wait_for(
+                        self.check_website_async(session, ip, port),
+                        timeout=self.target_timeout,
+                    )
+                    if result:
+                        self.results.append(result)
+                        self.stats['webservers_found'] += 1
 
-                    if result.get('is_directory_listing'):
-                        self.stats['directory_listings'] += 1
+                        if result.get('is_directory_listing'):
+                            self.stats['directory_listings'] += 1
 
-                    print(f"[FOUND] {result['url']} - {result['title']}")
+                        print(f"[FOUND] {result['url']} - {result['title']}")
 
-                    if result.get('has_git_exposure'):
-                        print(f"        [CRITICAL] Git repository exposed!")
+                        if result.get('has_git_exposure'):
+                            print(f"        [CRITICAL] Git repository exposed!")
 
-                    # Save to database
-                    db.save_finding(result)
+                        # Save to database
+                        db.save_finding(result)
 
-                    if self.callback:
-                        self.callback({'type': 'result', 'data': result})
+                        if self.callback:
+                            self.callback({'type': 'result', 'data': result})
 
-                    return result
+                        return result
+            except asyncio.TimeoutError:
+                print(f"[TIMEOUT] {ip}:{port} exceeded {self.target_timeout}s pipeline budget, skipping")
+                db.log_warning('SCANNER', f'Target {ip}:{port} timed out after {self.target_timeout}s')
+            except Exception as e:
+                db.log_error('SCANNER', f'scan_target error for {ip}:{port}',
+                             str(e), error_type=type(e).__name__)
+            finally:
+                # Refresh heartbeat on completion so the API can distinguish a
+                # working scanner (recent activity) from a stalled one.
+                self.stats['last_activity'] = time.time()
 
             return None
 

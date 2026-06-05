@@ -27,7 +27,16 @@ RUN apt-get update && apt-get install -y \
     john \
     hashcat \
     pocl-opencl-icd \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
+
+# Nuclei binary (custom templates only; no default template set bundled)
+ARG NUCLEI_VERSION=3.3.7
+RUN cd /tmp && \
+    wget -q "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_amd64.zip" && \
+    unzip -q "nuclei_${NUCLEI_VERSION}_linux_amd64.zip" nuclei -d /usr/local/bin/ && \
+    chmod +x /usr/local/bin/nuclei && \
+    rm -f "nuclei_${NUCLEI_VERSION}_linux_amd64.zip"
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
@@ -60,7 +69,7 @@ RUN playwright install chromium --with-deps || \
     libatspi2.0-0 \
     && rm -rf /var/lib/apt/lists/*)
 
-COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py migrate_to_postgres.py cve_prober.py hash_identifier.py cracker.py ./
+COPY scanner.py api.py database.py telegram_manager.py smb_scanner.py api_key_tester.py migrate_to_postgres.py cve_prober.py hash_identifier.py cracker.py nuclei_runner.py import_sqlite_backup.py ./
 COPY wordlists ./wordlists
 RUN mkdir -p results screenshots input data media/telegram
 

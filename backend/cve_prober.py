@@ -530,9 +530,38 @@ def probe_phpunit(base_url: str) -> List[Dict[str, Any]]:
     return findings
 
 
+def _looks_like_html(text: str) -> bool:
+    """True if the body is an HTML document (used to reject web pages that
+    return 200 for file-read probes)."""
+    head = (text or '')[:2000].lower()
+    return any(m in head for m in ('<!doctype html', '<html', '<head>', '<body', '<title'))
+
+
+def _is_catchall(base_url: str) -> bool:
+    """True if the server returns 200 for a path that should not exist — a
+    catch-all / SPA that would falsely 'confirm' file-read & injection probes."""
+    import uuid
+    r = _get(base_url, f'/_probe_{uuid.uuid4().hex[:12]}/nonexistent.cfg')
+    return bool(r and r.status_code == 200)
+
+
+def _is_phpinfo(text: str) -> bool:
+    """Recognise a genuine phpinfo() output page (not a doc mentioning it)."""
+    if not text:
+        return False
+    return '<title>phpinfo()' in text or ('phpinfo()' in text and 'PHP Version' in text and 'PHP Credits' in text)
+
+
 def probe_thinkphp(base_url: str) -> List[Dict[str, Any]]:
     """ThinkPHP multi-version invokefunction RCE (CVE-2018-20062 / 2019)."""
     findings = []
+    if _is_catchall(base_url):
+        return findings
+    # Differential: if the site already serves phpinfo on a normal request, the
+    # payload didn't cause it — avoid flagging a site whose index.php IS phpinfo.
+    base = _get(base_url, '/index.php')
+    if _is_phpinfo(base.text if base else ''):
+        return findings
     paths = [
         "/index.php?s=/index/\\think\\app/invokefunction&function=call_user_func_array&vars[0]=phpinfo&vars[1][]=1",
         "/index.php?s=/Index/\\think\\app/invokefunction&function=call_user_func_array&vars[0]=phpinfo&vars[1][]=1",
@@ -540,11 +569,11 @@ def probe_thinkphp(base_url: str) -> List[Dict[str, Any]]:
     ]
     for p in paths:
         r = _get(base_url, p)
-        if r and r.status_code == 200 and 'phpinfo()' in r.text:
+        if r and r.status_code == 200 and _is_phpinfo(r.text):
             findings.append({
                 'cve': 'CVE-2018-20062',
                 'severity': 'CRITICAL',
-                'description': 'ThinkPHP - Unauthenticated RCE via invokefunction (phpinfo proof)',
+                'description': 'ThinkPHP - Unauthenticated RCE via invokefunction (phpinfo introduced by payload)',
                 'probe_url': urljoin(base_url, p),
                 'confirmed': True,
             })
@@ -666,9 +695,22 @@ def probe_laravel_ignition(base_url: str) -> List[Dict[str, Any]]:
 def probe_citrix(base_url: str) -> List[Dict[str, Any]]:
     """Citrix ADC / Gateway directory traversal -> RCE (CVE-2019-19781)."""
     findings = []
+    if _is_catchall(base_url):
+        return findings
     r = _get(base_url, '/vpn/../vpns/cfg/smb.conf')
-    if r and r.status_code == 200 and \
-            ('[global]' in r.text or 'workgroup' in r.text.lower() or 'encrypt passwords' in r.text.lower()):
+    if not r or r.status_code != 200:
+        return findings
+    body = r.text or ''
+    # smb.conf is a plaintext INI; a web page returning 200 is a false positive.
+    if _looks_like_html(body):
+        return findings
+    low = body.lower()
+    smb_markers = ['workgroup', 'encrypt passwords', 'netbios name', 'security =',
+                   'passdb backend', 'idmap', 'log file', 'max log size',
+                   'server string', 'wins support', 'socket options', 'realm =']
+    hits = sum(1 for m in smb_markers if m in low)
+    # Require an actual [global] section AND multiple smb.conf directives.
+    if '[global]' in low and hits >= 2:
         findings.append({
             'cve': 'CVE-2019-19781',
             'severity': 'CRITICAL',
@@ -747,6 +789,73 @@ def probe_grafana_lfi(base_url: str) -> List[Dict[str, Any]]:
     return findings
 
 
+# Cloud-storage bucket references found in page bodies.
+_BUCKET_REFS = [
+    re.compile(r'([a-z0-9][a-z0-9.\-]{1,61})\.s3[.\-][a-z0-9\-]*\.amazonaws\.com', re.I),
+    re.compile(r's3[.\-][a-z0-9\-]*\.amazonaws\.com/([a-z0-9][a-z0-9.\-]{1,61})', re.I),
+    re.compile(r'storage\.googleapis\.com/([a-z0-9][a-z0-9._\-]{1,61})', re.I),
+    re.compile(r'([a-z0-9][a-z0-9\-]{1,61})\.storage\.googleapis\.com', re.I),
+    re.compile(r'([a-z0-9][a-z0-9\-]{2,23})\.blob\.core\.windows\.net', re.I),
+]
+
+
+def _bucket_is_listable(url: str):
+    """Return a short evidence string if the URL returns an open bucket listing."""
+    for path in ('/?list-type=2', '/?restype=container&comp=list', '/'):
+        r = _get(url, path, timeout=7)
+        if not r or r.status_code != 200:
+            continue
+        body = r.text[:8000]
+        if '<ListBucketResult' in body and '<Key>' in body:
+            return 'S3/GCS public object listing (<ListBucketResult>)'
+        if '<EnumerationResults' in body and '<Blob>' in body:
+            return 'Azure Blob public container listing (<EnumerationResults>)'
+    return None
+
+
+def probe_cloud_buckets(base_url: str) -> List[Dict[str, Any]]:
+    """Detect open/exposed S3, GCS, and Azure Blob buckets — both when the
+    scanned host itself is a listable bucket and for bucket URLs referenced in
+    the page body."""
+    findings = []
+
+    # 1) Is the scanned host itself an openly-listable bucket?
+    evidence = _bucket_is_listable(base_url)
+    if evidence:
+        findings.append({
+            'cve': 'CLOUD-BUCKET-OPEN',
+            'severity': 'HIGH',
+            'description': f'Open cloud bucket - {evidence}',
+            'probe_url': base_url,
+            'confirmed': True,
+        })
+
+    # 2) Bucket references in the page body -> test each for public listing.
+    r = _get(base_url, '/')
+    body = r.text if r else ''
+    seen = set()
+    for pat in _BUCKET_REFS:
+        for m in pat.finditer(body):
+            ref = m.group(0)
+            bucket = m.group(1)
+            if bucket.lower() in seen:
+                continue
+            seen.add(bucket.lower())
+            if len(seen) > 6:
+                break
+            scheme_url = ref if ref.startswith('http') else 'https://' + ref
+            ev = _bucket_is_listable(scheme_url)
+            findings.append({
+                'cve': 'CLOUD-BUCKET-REF',
+                'severity': 'HIGH' if ev else 'INFO',
+                'description': (f'Referenced cloud bucket publicly listable: {ref} - {ev}'
+                               if ev else f'Cloud bucket referenced in page: {ref}'),
+                'probe_url': scheme_url,
+                'confirmed': bool(ev),
+            })
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Main dispatcher
 # ---------------------------------------------------------------------------
@@ -774,6 +883,7 @@ PROBES = [
     ('metabase', probe_metabase),
     ('gitlab', probe_gitlab),
     ('grafana_lfi', probe_grafana_lfi),
+    ('cloud_buckets', probe_cloud_buckets),
 ]
 
 # Human-friendly labels for the selectable vuln checks (surfaced in the UI).
@@ -799,6 +909,7 @@ PROBE_LABELS = {
     'metabase': 'Metabase pre-auth RCE via setup-token (CVE-2023-38646)',
     'gitlab': 'GitLab ExifTool unauth RCE (CVE-2021-22205)',
     'grafana_lfi': 'Grafana plugin path-traversal LFI (CVE-2021-43798)',
+    'cloud_buckets': 'Open cloud buckets (S3 / GCS / Azure Blob listing)',
 }
 
 
